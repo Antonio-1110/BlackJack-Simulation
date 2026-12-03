@@ -12,6 +12,7 @@ back to basic strategy and a flat bet of the table minimum.
 
 from __future__ import annotations
 
+import ast
 import inspect
 import linecache
 import math
@@ -112,9 +113,18 @@ def load_strategies(code: str) -> tuple[type[PlayStrategy] | None, type[BetStrat
     # Lets tracebacks quote the user's lines.
     linecache.cache[USER_FILE] = (len(code), None, code.splitlines(True), USER_FILE)
     try:
-        compiled = compile(code, USER_FILE, "exec")
+        tree = ast.parse(code, USER_FILE)
     except SyntaxError as e:
         raise StrategyError(_format_syntax_error(e)) from None
+    problems = check_fair(tree)
+    if problems:
+        raise StrategyError(
+            "Your code reaches past what a player at the table can see:\n"
+            + "\n".join(problems)
+            + "\nStrategies get read-only views of the hand and the shoe; see README "
+            "section 4 for everything they can read."
+        )
+    compiled = compile(tree, USER_FILE, "exec")
     _user_errors(exec, compiled, module.__dict__)
 
     play_cls = _pick(module, PlayStrategy, "PLAY", "play")
@@ -132,6 +142,72 @@ def load_strategies(code: str) -> tuple[type[PlayStrategy] | None, type[BetStrat
     if bet_cls:
         BET_STRATEGIES[USER_BET_KEY] = bet_cls
     return play_cls, bet_cls
+
+
+# Fair-play check. Python can't hide an object from code in the same process,
+# so the read-only views (engine/views.py) still hold the real hand and shoe in
+# an underscore attribute. Rejecting the ways to reach them keeps a strategy
+# from peeking at the order of the cards by accident or on a hunch. It's a
+# guard rail for the person testing their own idea, not a security sandbox:
+# the code only ever runs in their own browser.
+_ALLOWED_DUNDERS = frozenset({"__init__", "__name__", "__qualname__", "__doc__", "__class__", "__module__"})
+_INTROSPECTION_ATTRS = frozenset({
+    "f_back", "f_locals", "f_globals", "f_builtins", "f_code",
+    "gi_frame", "gi_code", "cr_frame", "ag_frame", "tb_frame", "tb_next",
+})
+_BLOCKED_MODULES = frozenset({"gc", "inspect", "sys", "ctypes", "builtins", "importlib", "traceback"})
+_BLOCKED_CALLS = frozenset({
+    "vars", "globals", "locals", "eval", "exec", "compile", "__import__", "breakpoint", "delattr",
+})
+_ATTR_CALLS = frozenset({"getattr", "setattr", "hasattr"})
+_OWN = frozenset({"self", "cls"})
+# Engine internals, blocked even as self._x (a method patched onto a view
+# class would otherwise read them through self).
+_ENGINE_PRIVATE = frozenset({
+    "_shoe", "_hand", "_cards", "_in_play", "_in_play_seen", "_cut_index", "_reshuffle_due",
+    "_burn", "_reshuffle_discards", "_prepared", "_shuffled",
+})
+
+
+def check_fair(code: str | ast.AST) -> list[str]:
+    """Problems that would let a strategy see engine internals, one per line
+    (empty when the code is fine). Your own ``self._x`` attributes are fine."""
+    tree = ast.parse(code, USER_FILE) if isinstance(code, str) else code
+    problems = []
+
+    def bad(node: ast.AST, msg: str) -> None:
+        problems.append(f"  line {getattr(node, 'lineno', '?')}: {msg}")
+
+    def own_ok(base: ast.AST, name: str) -> bool:
+        """``self._x`` / ``cls._x``: the strategy's own state."""
+        return (
+            isinstance(base, ast.Name) and base.id in _OWN
+            and not name.startswith("__") and name not in _ENGINE_PRIVATE
+        )
+
+    def private(name: str) -> bool:
+        if name.startswith("__") and name.endswith("__"):
+            return name not in _ALLOWED_DUNDERS
+        return name.startswith("_") or name in _INTROSPECTION_ATTRS
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if private(node.attr) and not own_ok(node.value, node.attr):
+                bad(node, f"'.{node.attr}' is an engine internal")
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+            for name in names:
+                if name.split(".")[0] in _BLOCKED_MODULES:
+                    bad(node, f"importing '{name}' isn't allowed in a strategy")
+        elif isinstance(node, ast.Name) and node.id in _BLOCKED_CALLS:
+            bad(node, f"'{node.id}' isn't allowed in a strategy")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _ATTR_CALLS:
+            name = node.args[1] if len(node.args) > 1 else None
+            if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+                bad(node, f"{node.func.id}() needs a plain attribute name in quotes")
+            elif private(name.value) and not own_ok(node.args[0], name.value):
+                bad(node, f"{node.func.id}(..., {name.value!r}) reaches an engine internal")
+    return problems
 
 
 def _pick(module: types.ModuleType, base: type, override: str, kind: str):

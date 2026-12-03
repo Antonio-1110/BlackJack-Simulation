@@ -238,32 +238,35 @@ class SimpleSpread(BetStrategy):
 | Field | Type | Meaning |
 |---|---|---|
 | `d.kind` | `str` | `"play"`, or `"insurance"` (routed to `take_insurance` for you) |
-| `d.hand` | `Hand` | the hand being played (see below) |
+| `d.hand` | `HandView` | the hand being played (see below) |
 | `d.dealer_value` | `int` | dealer upcard value, **1 = Ace**, 2-10 (faces are 10) |
 | `d.dealer_up` | `int` | dealer upcard rank 1-13, if you care about J/Q/K |
 | `d.legal` | `tuple[Action]` | what you're allowed to do right now |
 | `d.hand_index` / `d.num_hands` | `int` | which of your hands this is, and how many you have (after splits) |
 | `d.rules` | `Rules` | the table rules (see §8), e.g. `d.rules.dealer_hits_soft_17` |
-| `d.shoe` | `Shoe` | card-counting information (see below) |
+| `d.shoe` | `ShoeView` | card-counting information (see below) |
 | `d.seat` | `int` | your seat number (0 in normal experiments) |
 
-### A hand: `Hand`
+### A hand: `HandView`
+
+A read-only view of the hand: you can read every field below but not change it.
 
 | Field | Meaning |
 |---|---|
 | `hand.total` | best total, with an Ace counted as 11 when that doesn't bust |
 | `hand.is_soft` | `True` if an Ace is currently counted as 11 |
 | `hand.hard` | total with every Ace counted as 1 |
-| `hand.cards` | list of ranks, 1 = Ace, 11/12/13 = J/Q/K (don't modify it) |
+| `hand.cards` | tuple of ranks, 1 = Ace, 11/12/13 = J/Q/K |
 | `hand.is_pair`, `hand.pair_value` | two cards of equal value, and that value (1 = Aces) |
 | `hand.is_blackjack` | natural 21 (never true after a split) |
 | `hand.is_split`, `hand.split_depth` | whether the hand came from a split, and how many splits deep |
 | `hand.from_split_aces` | hand started from splitting aces |
 | `hand.bet`, `hand.doubled` | money on this hand, and whether it was doubled |
 
-### Counting information: `Shoe`
+### Counting information: `ShoeView`
 
-Everything a real player could legitimately know from watching the table:
+Everything a real player could legitimately know from watching the table, as a
+read-only view of the shoe (`seen` is a tuple):
 
 | Field | Meaning |
 |---|---|
@@ -295,7 +298,7 @@ To build your own, pass one tag per card value (Ace first):
 | `ctx.profit` | `bankroll - starting_bankroll` |
 | `ctx.round_index` | 0-based round number within the session |
 | `ctx.rules` | table rules: `ctx.rules.table_min`, `ctx.rules.table_max`, … |
-| `ctx.shoe` | the shoe, same fields as above |
+| `ctx.shoe` | the same `ShoeView`, same fields as above |
 
 ### What a bet strategy learns afterwards: `SeatResult` in `update(result)`
 
@@ -314,9 +317,13 @@ A hand's `.outcome` is one of `blackjack`, `win`, `push`, `lose`, `bust`,
 ### What is deliberately hidden
 
 - **The dealer's hole card**, until it's turned over at the end of the round.
-- **The order of the remaining cards.** Attributes starting with `_` (such as
-  `shoe._cards`) are engine internals. Reading them is looking at the future, and
-  your results would be meaningless.
+- **The order of the remaining cards.** Strategies get read-only views
+  (`HandView`, `ShoeView`), not the engine's `Hand`, `Shoe` or `Table`, so the card
+  order and the shoe's random generator aren't on them. Python can't fully hide an
+  object, so the view still holds the real one in an underscore attribute: don't
+  reach for it. The browser Strategy Lab enforces this and refuses code that reads
+  `_` attributes (other than your own `self._x`), uses `getattr` with a computed
+  name, `vars`/`eval`/`exec`, or imports `gc`, `inspect`, `sys` and the like.
 - **The bankroll, inside a play strategy.** `Decision` doesn't carry it; `legal`
   already leaves out doubles and splits you can't afford.
 - **A shared channel between your two strategies.** They only share what's on the
@@ -429,7 +436,7 @@ hand = Hand(bet=10)
 for card in (10, 2):           # hard 12
     hand.add(card)
 legal = table.legal_actions(hand, num_hands=1, available=math.inf)
-decision = Decision("play", 0, 0, hand, 1, 4, legal, table)   # dealer shows a 4
+decision = Decision("play", 0, 0, hand, 1, 4, legal, table.rules, table.shoe)   # dealer shows a 4
 
 assert create_play("bust_hunter")(decision) is Action.STAND
 assert create_play("basic")(decision) is Action.STAND

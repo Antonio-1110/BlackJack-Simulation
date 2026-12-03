@@ -92,7 +92,7 @@ def run_session(
             res.ruined = True
             break
         shuffled = table.prepare_round()
-        ctx = BetContext(r, bankroll, start, rules, table.shoe)
+        ctx = BetContext(r, bankroll, start, rules, table.shoe_view)
         wanted = bet_strategy.bet(ctx)
         if wanted > 0:
             stake = min(max(wanted, rules.table_min), rules.table_max, bankroll)

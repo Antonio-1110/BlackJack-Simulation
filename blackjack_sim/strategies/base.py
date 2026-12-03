@@ -18,7 +18,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from ..engine import Action, Decision, Rules, SeatResult, Shoe
+from ..engine import Action, Decision, Rules, SeatResult, ShoeView
 
 
 @dataclass(frozen=True)
@@ -98,13 +98,14 @@ class PlayStrategy(Configurable, ABC):
 
 @dataclass(slots=True)
 class BetContext:
-    """What a betting strategy knows before the cards are dealt."""
+    """What a betting strategy knows before the cards are dealt. ``shoe`` is a
+    read-only :class:`~blackjack_sim.engine.ShoeView`."""
 
     round_index: int
     bankroll: float
     starting_bankroll: float
     rules: Rules
-    shoe: Shoe
+    shoe: ShoeView
 
     @property
     def profit(self) -> float:

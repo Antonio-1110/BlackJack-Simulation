@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from .cards import Shoe
 from .hand import Action, Hand, Outcome
 from .rules import Rules
+from .views import HandView, ShoeView
 
 _EPS = 1e-9
 
@@ -29,26 +30,53 @@ class IllegalAction(ValueError):
     pass
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class Decision:
-    """Everything a strategy may look at when it has to act."""
+    """Everything a strategy may look at when it has to act.
+
+    ``hand`` and ``shoe`` are read-only views (:mod:`.views`): a strategy sees
+    what a real player could see, never the engine's own objects. Building a
+    Decision by hand (to test a strategy) may pass a plain :class:`Hand` and
+    :class:`Shoe`; they are wrapped. The old form, with the :class:`Table` in
+    place of ``rules, shoe``, still works.
+    """
 
     kind: str  # "play" or "insurance"
     seat: int
     hand_index: int
-    hand: Hand
+    hand: HandView
     num_hands: int
     dealer_up: int  # rank of the dealer's upcard (1 = Ace)
     legal: tuple[Action, ...]
-    table: Table
+    rules: Rules
+    shoe: ShoeView
 
-    @property
-    def rules(self) -> Rules:
-        return self.table.rules
-
-    @property
-    def shoe(self) -> Shoe:
-        return self.table.shoe
+    def __init__(
+        self,
+        kind: str,
+        seat: int,
+        hand_index: int,
+        hand: HandView | Hand,
+        num_hands: int,
+        dealer_up: int,
+        legal: tuple[Action, ...],
+        rules: Rules | Table,
+        shoe: ShoeView | Shoe | None = None,
+    ) -> None:
+        if shoe is None:  # Decision(..., legal, table), the pre-view form
+            shoe = rules.shoe_view
+            rules = rules.rules
+        elif type(shoe) is not ShoeView:
+            shoe = ShoeView(shoe)
+        self.kind = kind
+        self.seat = seat
+        self.hand_index = hand_index
+        self.hand = hand if type(hand) is HandView else HandView(hand)
+        self.num_hands = num_hands
+        self.dealer_up = dealer_up
+        self.legal = legal
+        self.rules = rules
+        self.shoe = shoe
 
     @property
     def dealer_value(self) -> int:
@@ -113,6 +141,7 @@ class Table:
         self.shoe = Shoe(
             self.rules.num_decks, self.rules.penetration, self.rng, self.rules.burn_cards
         )
+        self.shoe_view = ShoeView(self.shoe)  # what strategies get to see
         self.rounds_played = 0
         self._prepared = False
         self._shuffled = False
@@ -186,7 +215,7 @@ class Table:
         ``bankrolls`` caps how much each seat can commit (for doubles, splits
         and insurance); ``None`` means unlimited.
         """
-        rules, shoe = self.rules, self.shoe
+        rules, shoe, view = self.rules, self.shoe, self.shoe_view
         draw_seen = shoe.draw_seen
         hand_finished, legal_actions = self._hand_finished, self.legal_actions
         n = self.num_seats
@@ -227,7 +256,9 @@ class Table:
                 if funds[i] - committed[i] + _EPS < cost:
                     continue
                 legal = (Action.INSURANCE, Action.NO_INSURANCE)
-                action = yield Decision("insurance", i, 0, hand, 1, up, legal, self)
+                action = yield Decision(
+                    "insurance", i, 0, HandView(hand), 1, up, legal, rules, view
+                )
                 if action not in legal:
                     raise IllegalAction(f"{action!r} not in {legal}")
                 if action is Action.INSURANCE:
@@ -254,7 +285,7 @@ class Table:
                     if len(legal) == 1:
                         break
                     action = yield Decision(
-                        "play", i, h, hand, len(seat_hands), up, legal, self
+                        "play", i, h, HandView(hand), len(seat_hands), up, legal, rules, view
                     )
                     if action not in legal:
                         raise IllegalAction(f"{action!r} not in {legal} for {hand!r}")
