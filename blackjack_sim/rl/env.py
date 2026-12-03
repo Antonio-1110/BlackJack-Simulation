@@ -29,8 +29,8 @@ from __future__ import annotations
 import random
 from typing import Any
 
-import numpy as np
 import gymnasium as gym
+import numpy as np
 from gymnasium import spaces
 
 from ..engine import Action, Decision, Hand, Rules, Table

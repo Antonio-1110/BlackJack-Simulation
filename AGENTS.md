@@ -9,6 +9,7 @@ explains how to change it.
 ```bash
 pip install -e ".[app,dev]"                  # everything, editable
 python -m pytest                             # all tests; must pass before every push
+ruff check .                                 # lint (rules in pyproject.toml); CI runs it too
 python scripts/build_web.py build/web        # build the browser Strategy Lab
 python scripts/smoke_web.py build/web        # run its examples the way the browser does
 python -m http.server -d build/web           # try the Lab at http://localhost:8000

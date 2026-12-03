@@ -18,7 +18,8 @@ import math
 import sys
 import traceback
 import types
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from .engine import Rules
 from .simulation.config import Candidate, SessionSettings

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from typing import Iterable
+from collections.abc import Iterable
 
 ACE = 1
 RANK_NAMES = {1: "A", 11: "J", 12: "Q", 13: "K"}

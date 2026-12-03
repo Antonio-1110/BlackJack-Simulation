@@ -87,7 +87,7 @@ class Rules:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> "Rules":
+    def from_dict(cls, data: dict[str, Any] | None) -> Rules:
         data = dict(data or {})
         known = {f.name for f in fields(cls)}
         unknown = set(data) - known

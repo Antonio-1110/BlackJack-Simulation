@@ -13,8 +13,8 @@ import sys
 from datetime import datetime
 
 from .engine import Rules
-from .strategies import BET_STRATEGIES, PLAY_STRATEGIES
 from .simulation import ExperimentConfig, dealer_outcomes, run_experiment
+from .strategies import BET_STRATEGIES, PLAY_STRATEGIES
 
 
 def _cmd_run(args: argparse.Namespace) -> int:

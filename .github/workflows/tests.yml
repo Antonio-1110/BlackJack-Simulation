@@ -22,9 +22,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ruff
-      # Only errors that break code (syntax errors, undefined names). Style
-      # rules can be added once the codebase is formatted in one pass.
-      - run: ruff check --isolated --select E9,F63,F7,F82 --output-format=github .
+      # Rules live in pyproject.toml ([tool.ruff]): real bugs, import order and
+      # modern syntax. Formatting (ruff format) is not enforced yet.
+      - run: ruff check --output-format=github .
 
   test:
     runs-on: ubuntu-latest

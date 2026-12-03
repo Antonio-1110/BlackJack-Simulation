@@ -25,7 +25,7 @@ class Candidate:
         create_bet(self.bet)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Candidate":
+    def from_dict(cls, data: dict[str, Any]) -> Candidate:
         return cls(
             name=data["name"],
             play=_spec(data.get("play", "basic")),
@@ -66,7 +66,7 @@ class ExperimentConfig:
     session: SessionSettings = field(default_factory=SessionSettings)
     candidates: list[Candidate] = field(default_factory=lambda: [Candidate("Flat")])
 
-    def validate(self) -> "ExperimentConfig":
+    def validate(self) -> ExperimentConfig:
         self.session.validate()
         if not self.candidates:
             raise ValueError("need at least one candidate")
@@ -89,7 +89,7 @@ class ExperimentConfig:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "ExperimentConfig":
+    def from_dict(cls, data: dict[str, Any]) -> ExperimentConfig:
         unknown = set(data) - {"rules", "session", "candidates"}
         if unknown:
             raise ValueError(f"Unknown config section(s): {sorted(unknown)}")
@@ -109,7 +109,7 @@ class ExperimentConfig:
         Path(path).write_text(json.dumps(self.to_dict(), indent=2) + "\n")
 
     @classmethod
-    def load(cls, path: str | Path) -> "ExperimentConfig":
+    def load(cls, path: str | Path) -> ExperimentConfig:
         return cls.from_dict(json.loads(Path(path).read_text()))
 
 

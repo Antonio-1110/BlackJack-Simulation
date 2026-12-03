@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from blackjack_sim import playground as pg
-from blackjack_sim.simulation import Candidate, SessionSettings, summarize
 from blackjack_sim.engine import Rules
+from blackjack_sim.simulation import Candidate, SessionSettings, summarize
 from blackjack_sim.simulation.session import run_session
 from blackjack_sim.strategies import PLAY_STRATEGIES
 

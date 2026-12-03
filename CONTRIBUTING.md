@@ -8,8 +8,9 @@ Thanks for helping. The short version:
 
    ```bash
    python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-   pip install -e ".[app,dev]"
+   pip install -e ".[app,dev]" ruff
    python -m pytest
+   ruff check .        # add --fix to sort imports and modernise syntax for you
    ```
 
 3. Make the change in the files the issue lists, with a test. Keep it small.
@@ -38,6 +39,8 @@ Thanks for helping. The short version:
 
 - README examples are tests: `tests/test_readme.py` runs every Python block in
   README.md, so update them when you change an API.
+- CI (`.github/workflows/tests.yml`) runs ruff and the tests on Python 3.10, 3.12 and
+  3.13 for every pull request and every push to `main`.
 - Merging to `main` redeploys the live Strategy Lab at
   <https://antonio-1110.github.io/BlackJack-Simulation/>.
 - Several people and AI sessions work here in parallel. [AGENTS.md](AGENTS.md) has the
