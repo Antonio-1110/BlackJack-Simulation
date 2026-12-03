@@ -108,10 +108,6 @@ INSURANCE_INDEX = 3
 _CHARTS = {"hard": HARD, "soft": SOFT, "pair": PAIRS}
 
 
-def _col(up: int) -> int:
-    return 9 if up == 1 else up - 2
-
-
 @register_play
 class BasicStrategy(PlayStrategy):
     key = "basic"

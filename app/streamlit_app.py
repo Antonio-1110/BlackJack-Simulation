@@ -23,7 +23,6 @@ from blackjack_sim.engine import Rules  # noqa: E402
 from blackjack_sim.engine.rules import DOUBLE_OPTIONS, SURRENDER_OPTIONS  # noqa: E402
 from blackjack_sim.simulation import (  # noqa: E402
     SUMMARY_COLUMNS,
-    Candidate,
     ExperimentConfig,
     SessionSettings,
     run_experiment,

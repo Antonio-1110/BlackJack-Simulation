@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Generator, Sequence
 
 from .cards import Shoe
 from .hand import Action, Hand, Outcome
@@ -40,7 +40,7 @@ class Decision:
     num_hands: int
     dealer_up: int  # rank of the dealer's upcard (1 = Ace)
     legal: tuple[Action, ...]
-    table: "Table"
+    table: Table
 
     @property
     def rules(self) -> Rules:

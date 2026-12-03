@@ -541,6 +541,14 @@ Per profile, the summary reports:
 | `avg_bet`, `max_bet`, `avg_hands` | how much and how long you played |
 | `ev_per_hand`, `sd_per_hand` | expected result and volatility per hand, in money |
 | `avg_max_drawdown`, `worst_max_drawdown` | largest peak-to-trough drop in a session |
+| `*_ci_low`, `*_ci_high` | 95% confidence intervals for the edge, profit per hand, mean session profit, P(profit) and P(ruin) |
+
+Sessions are the independent samples, so the intervals stay honest for counting and
+progression strategies whose rounds depend on each other. To check whether one profile
+really beats another, `result.compare("A", "B")` gives the edge difference in
+percentage points with a paired 95% interval. Profiles play the same shuffles, so the
+paired interval is much tighter than comparing two separate intervals
+(`blackjack_sim/simulation/stats.py`).
 
 The frontend adds bankroll-over-time charts (median or mean, with a 5–95% band),
 profit histograms, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
@@ -574,6 +582,7 @@ blackjack_sim/
 │   ├── config.py           # ExperimentConfig <-> JSON
 │   ├── session.py          # one player + bankroll over N rounds
 │   ├── experiment.py       # many sessions per profile, in parallel, + summary stats
+│   ├── stats.py            # confidence intervals and paired comparisons (pure Python)
 │   ├── analysis.py         # dealer outcome table (sanity check)
 │   └── export.py           # CSV output
 └── __main__.py             # CLI
@@ -583,6 +592,8 @@ scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
 configs/*.json              # example experiments: progressions, counting, play strategies
 scripts/rl_vs_basic.py      # train a tabular agent and compare it with basic strategy
+scripts/benchmark.py        # rounds per second for a few typical setups
+.github/workflows/          # tests + ruff on PRs and main; Pages build and deploy
 tests/                      # engine, strategy, simulation, RL env and README-example tests
 ```
 
@@ -668,7 +679,14 @@ trained policy as a `PlayStrategy` inside the experiment suite.
 (players, decks, penetration, soft 17, insurance and the other house rules) and the
 simulation (rounds, sessions, bankroll, stop loss, win target), then hit **Run** to see
 your profit, your return per dollar bet, and how the bankroll moves over a session,
-next to basic strategy with a flat bet on the same cards.
+next to basic strategy with a flat bet on the same cards. A verdict card charts your
+return per $1 with a 95% range against the baseline and says whether the difference is
+real or too close to call (and roughly how many sessions would settle it).
+
+Your work stays in your browser: **Save as…** keeps the code and settings under a name,
+**Copy share link** packs them into the URL (nothing is uploaded), **Download .py** /
+**Open .py** move strategies in and out, and results download as CSV or JSON. If your
+code raises, the line it points at is highlighted in the editor.
 
 There is no server. The page loads [Pyodide](https://pyodide.org) (CPython compiled to
 WebAssembly) in a Web Worker and runs this package inside the browser tab, so
