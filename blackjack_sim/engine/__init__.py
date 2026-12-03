@@ -9,6 +9,7 @@ from .counting import HI_LO, SYSTEMS, CountSystem, get_system
 from .hand import Action, Hand, Outcome
 from .rules import Rules
 from .table import Decision, IllegalAction, RoundResult, SeatResult, Table, play_round
+from .views import HandView, ShoeView
 
 __all__ = [
     "ACE",
@@ -17,6 +18,7 @@ __all__ = [
     "Decision",
     "HI_LO",
     "Hand",
+    "HandView",
     "IllegalAction",
     "Outcome",
     "RoundResult",
@@ -24,6 +26,7 @@ __all__ = [
     "SYSTEMS",
     "SeatResult",
     "Shoe",
+    "ShoeView",
     "Table",
     "card_name",
     "card_value",

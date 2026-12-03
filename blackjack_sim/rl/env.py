@@ -33,7 +33,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from ..engine import Action, Decision, Hand, Rules, Table
+from ..engine import Action, Decision, Hand, HandView, Rules, Table
 from ..engine.counting import get_system
 
 PLAY_ACTIONS: tuple[Action, ...] = (
@@ -115,7 +115,8 @@ class BlackjackEnv(gym.Env):
         self.decision: Decision | None = None
         self._gen = None
         self._pending_result = None
-        self._last_hand: Hand | None = None
+        self._last_hand: Hand | HandView | None = None
+        self._last_index: int | None = None
         self._last_up = 0
         self.last_result = None  # RoundResult of the last finished episode
         self._bet = self.rules.table_min
@@ -134,6 +135,7 @@ class BlackjackEnv(gym.Env):
         self._gen = self.table.play_round([self._bet])
         self._pending_result = None
         self._last_hand = None
+        self._last_index = None
         self.decision = self._advance(None)
         info = self._info()
         info["auto"] = self.decision is None
@@ -204,16 +206,18 @@ class BlackjackEnv(gym.Env):
         except StopIteration as stop:
             self._pending_result = stop.value
             return None
-        self._last_hand, self._last_up = d.hand, d.dealer_value
+        self._last_index, self._last_up = d.hand_index, d.dealer_value
         return d
 
-    def _current_hand(self) -> Hand | None:
+    def _current_hand(self) -> Hand | HandView | None:
         if self.decision is not None:
             return self.decision.hand
         if self._pending_result is not None:
             seat = self._pending_result.seats[0]
-            if self._last_hand is None or self._last_hand not in seat.hands:
+            if self._last_index is None or self._last_index >= len(seat.hands):
                 self._last_hand = seat.hands[-1]
+            else:
+                self._last_hand = seat.hands[self._last_index]
             up = self._pending_result.dealer_cards[0]
             self._last_up = 10 if up >= 10 else up
         return self._last_hand
@@ -242,7 +246,7 @@ class BlackjackEnv(gym.Env):
 
 
 def encode_decision(
-    hand: Hand,
+    hand: Hand | HandView,
     dealer_up: int,
     num_hands: int = 1,
     insurance: bool = False,

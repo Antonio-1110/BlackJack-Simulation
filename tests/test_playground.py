@@ -121,3 +121,57 @@ def test_build_zips_the_package(tmp_path):
     assert "blackjack_sim/playground.py" in names
     assert not any("/rl/" in n or "__pycache__" in n for n in names)
     assert (out / "index.html").exists() and (out / "worker.js").exists()
+
+
+PEEK = """
+from blackjack_sim.engine import Action
+from blackjack_sim.strategies import PlayStrategy
+
+class Peek(PlayStrategy):
+    def play(self, d):
+        nxt = d.shoe._shoe._cards[-1]
+        return Action.HIT if d.hand.total + min(nxt, 10) <= 21 else Action.STAND
+"""
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "x = d.shoe._shoe",
+        "x = self._cards",
+        "import gc",
+        "from inspect import currentframe",
+        "x = getattr(d.shoe, '_shoe')",
+        "x = getattr(d.shoe, name)",
+        "x = vars(d.shoe)",
+        "x = d.shoe.__class__.__mro__",
+        "x = frame.f_back",
+    ],
+)
+def test_fair_play_check_rejects_ways_to_reach_the_engine(snippet):
+    assert pg.check_fair(snippet)
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "self._wins = 0",
+        "self._history.append(d.hand.total)",
+        "super().__init__(**kw)",
+        "name = self.__class__.__name__",
+        "x = getattr(self, 'aggression')",
+        "import math\nfrom collections import Counter",
+    ],
+)
+def test_fair_play_check_allows_ordinary_strategy_code(snippet):
+    assert pg.check_fair(snippet) == []
+
+
+def test_peeking_strategy_is_refused_with_a_clear_message():
+    with pytest.raises(pg.StrategyError, match=r"line 7: '\._shoe' is an engine internal"):
+        pg.run(PEEK, SMALL)
+
+
+def test_examples_pass_the_fair_play_check():
+    for code in examples():
+        assert pg.check_fair(code) == [], code

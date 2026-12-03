@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .cards import Shoe
+from .views import ShoeView
 
 
 @dataclass(frozen=True)
@@ -18,7 +19,7 @@ class CountSystem:
     tags: tuple[float, ...]  # tag for card value 1 (Ace) .. 10
     balanced: bool = True
 
-    def running_count(self, shoe: Shoe) -> float:
+    def running_count(self, shoe: Shoe | ShoeView) -> float:
         # Unrolled (same order of additions as a sum() over values 1..10, so
         # results are bit-identical): this runs several times per round.
         t, s = self.tags, shoe.seen
@@ -27,7 +28,7 @@ class CountSystem:
             + t[5] * s[6] + t[6] * s[7] + t[7] * s[8] + t[8] * s[9] + t[9] * s[10]
         )
 
-    def true_count(self, shoe: Shoe) -> float:
+    def true_count(self, shoe: Shoe | ShoeView) -> float:
         """Running count per remaining deck (balanced systems only make sense)."""
         unseen = shoe.total_cards - shoe.seen_total
         return self.running_count(shoe) / ((unseen if unseen > 1 else 1) / 52.0)
