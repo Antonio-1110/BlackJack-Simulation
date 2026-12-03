@@ -81,6 +81,58 @@ def test_basic_strategy_rule_dependent():
     assert decide((5, 4), 3, Rules(double_on="10-11")) is H
 
 
+
+ONE = Rules(num_decks=1)
+TWO = Rules(num_decks=2)
+
+
+@pytest.mark.parametrize(
+    "cards,up,rules,expected",
+    [
+        # Single deck
+        ((5, 3), 6, ONE, D),
+        ((6, 3), 2, ONE, D),
+        ((6, 5), A, ONE, D),
+        ((A, 2), 4, ONE, D),
+        ((A, 6), 2, ONE, D),
+        ((A, 7), A, ONE, S),
+        ((A, 8), 6, ONE, D),
+        ((7, 7), 8, ONE, P),
+        ((7, 7), 10, ONE, S),  # stand: two sevens gone
+        ((7, 7), 10, Rules(num_decks=1, surrender="late"), R),
+        ((10, 4), 10, ONE, H),  # same total, not a pair
+        ((7, 7), 8, Rules(num_decks=1, double_after_split=False), H),
+        ((4, 4), 4, ONE, P),
+        ((3, 3), 8, ONE, P),
+        ((2, 2), 2, ONE, P),
+        ((2, 2), 2, Rules(num_decks=1, double_after_split=False), H),
+        ((6, 6), 7, ONE, P),
+        ((10, 5), 10, Rules(num_decks=1, surrender="late"), H),
+        ((9, 7), 9, Rules(num_decks=1, surrender="late"), H),
+        ((A, 7), A, Rules(num_decks=1, dealer_hits_soft_17=True), H),
+        ((7, 7), A, Rules(num_decks=1, dealer_hits_soft_17=True, surrender="late"), R),
+        # Double deck
+        ((6, 3), 2, TWO, D),
+        ((5, 3), 6, TWO, H),
+        ((6, 5), A, TWO, H),
+        ((6, 5), A, Rules(num_decks=2, dealer_hits_soft_17=True), D),
+        ((7, 7), 8, TWO, P),
+        ((6, 6), 7, TWO, P),
+        ((6, 6), 7, Rules(num_decks=2, double_after_split=False), H),
+        ((9, 7), 9, Rules(num_decks=2, surrender="late"), H),
+        ((A, 3), 4, TWO, H),
+        ((A, 3), 4, Rules(num_decks=2, dealer_hits_soft_17=True), D),
+        ((8, 8), A, Rules(num_decks=2, dealer_hits_soft_17=True, surrender="late"), P),
+        ((8, 8), A, Rules(num_decks=2, dealer_hits_soft_17=True, surrender="late", double_after_split=False), R),
+        # 3+ decks use the multi-deck chart
+        ((9, 7), 9, Rules(num_decks=3, surrender="late"), R),
+        ((7, 7), 10, Rules(num_decks=3), H),
+    ],
+)
+def test_basic_strategy_picks_chart_by_deck_count(cards, up, rules, expected):
+    assert decide(cards, up, rules) is expected
+
+
 def test_index_plays():
     assert decide((10, 6), 10, deviations=True, running_count=-5) is H
     assert decide((10, 6), 10, deviations=True, running_count=1) is S
