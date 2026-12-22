@@ -252,17 +252,59 @@
   for (const id of ["compare", "shared_table"]) $(id).addEventListener("change", refreshOutputs);
   refreshOutputs();
 
+  // -------------------------------------------------- games and side bets
+  const games = window.GAME_MODES;
+  const paytables = window.PAYTABLES;
+  const SIDE_BET_LABELS = { "21+3": "21+3", perfect_pairs: "Perfect Pairs" };
+  const sideLabel = (name) => SIDE_BET_LABELS[name] || name;
+  const sideId = (name, part) => `side-${name}-${part}`;
+  for (const [key, game] of Object.entries(games)) $("game_mode").add(new Option(game.label, key));
+  for (const [name, tables] of Object.entries(paytables)) {
+    const row = document.createElement("div");
+    row.className = "grid2";
+    row.innerHTML = `<div class="field"><label></label><input type="number" min="0" value="0"></div>
+      <div class="field"><label>Pays (to 1)</label><select></select></div>`;
+    const [amount, pays] = row.querySelectorAll("label");
+    amount.textContent = `${sideLabel(name)} bet`;
+    amount.htmlFor = row.querySelector("input").id = sideId(name, "amount");
+    pays.htmlFor = row.querySelector("select").id = sideId(name, "pays");
+    pays.setAttribute("aria-label", `${sideLabel(name)} paytable`);
+    for (const table of Object.keys(tables)) row.querySelector("select").add(new Option(table, table));
+    $("side-bet-fields").appendChild(row);
+  }
+  function refreshGame() {
+    const key = $("game_mode").value;
+    const hint = $("game-hint");
+    hint.textContent = games[key].description;
+    if (key === "standard") return;
+    const { name, module } = games[key].chart;
+    const code = document.createElement("code");
+    code.textContent = `from ${module} import ${name}`;
+    hint.append(" This game has its own basic strategy. To build on it in your code: ", code);
+  }
+  // Rules that some game changes. Picking a game sets them all, so nothing
+  // is left over from the last one; decks, limits and the rest stay as they are.
+  const gameRules = Object.keys(games.standard.rules).filter((k) =>
+    Object.values(games).some((g) => JSON.stringify(g.rules[k]) !== JSON.stringify(games.standard.rules[k])));
+  $("game_mode").addEventListener("change", () => {
+    setRules(Object.fromEntries(gameRules.map((k) => [k, games[$("game_mode").value].rules[k]])));
+    refreshGame();
+  });
+
   const num = (id) => Number($(id).value);
   const checked = (id) => $(id).checked;
 
   // Form fields by settings key. "players" is stored as other_players.
   const RULE_FIELDS = ["num_decks", "penetration", "insurance", "blackjack_payout", "double_on", "surrender",
-    "double_after_split", "resplit_aces", "dealer_peeks", "table_min", "table_max"];
+    "double_after_split",
+    "double_any_cards", "double_rescue", "resplit_aces", "hit_split_aces", "dealer_peeks", "table_min", "table_max"];
   const SESSION_FIELDS = ["rounds", "sessions", "bankroll", "seed", "stop_loss", "win_target"];
 
   function readSettings() {
+    const sideBets = Object.keys(paytables).filter((name) => num(sideId(name, "amount")) > 0);
     return {
       rules: {
+        game_mode: $("game_mode").value, // first: the fields below override it
         num_decks: num("num_decks"),
         penetration: num("penetration"),
         dealer_hits_soft_17: document.querySelector("input[name=dealer_hits_soft_17]:checked").value === "true",
@@ -271,11 +313,16 @@
         double_on: $("double_on").value,
         surrender: $("surrender").value,
         double_after_split: checked("double_after_split"),
+        double_any_cards: checked("double_any_cards"),
+        double_rescue: checked("double_rescue"),
         resplit_aces: checked("resplit_aces"),
+        hit_split_aces: checked("hit_split_aces"),
         dealer_peeks: checked("dealer_peeks"),
         table_min: num("table_min"),
         table_max: num("table_max"),
+        side_bet_paytables: Object.fromEntries(sideBets.map((name) => [name, $(sideId(name, "pays")).value])),
       },
+      side_bets: Object.fromEntries(sideBets.map((name) => [name, num(sideId(name, "amount"))])),
       session: {
         rounds: num("rounds"),
         sessions: num("sessions"),
@@ -290,25 +337,39 @@
     };
   }
 
+  function setField(id, value) {
+    const el = $(id);
+    if (!el || value == null) return;
+    if (el.type === "checkbox") el.checked = Boolean(value);
+    else if (el.tagName === "SELECT") {
+      if ([...el.options].some((o) => o.value === String(value))) el.value = String(value);
+    } else if (Number.isFinite(Number(value))) el.value = String(value);
+  }
+
+  function setRules(rules) {
+    RULE_FIELDS.forEach((k) => setField(k, rules[k]));
+    if (typeof rules.dealer_hits_soft_17 === "boolean") {
+      document.querySelector(`input[name=dealer_hits_soft_17][value="${rules.dealer_hits_soft_17}"]`).checked = true;
+    }
+  }
+
   // Puts settings (from storage, a saved strategy or a link) back in the
   // form. Unknown keys and values the form can't show are skipped.
   function applySettings(s) {
     if (!s || typeof s !== "object") return;
-    const setField = (id, value) => {
-      const el = $(id);
-      if (!el || value == null) return;
-      if (el.type === "checkbox") el.checked = Boolean(value);
-      else if (el.tagName === "SELECT") {
-        if ([...el.options].some((o) => o.value === String(value))) el.value = String(value);
-      } else if (Number.isFinite(Number(value))) el.value = String(value);
-    };
     const rules = s.rules || {};
-    const session = s.session || {};
-    RULE_FIELDS.forEach((k) => setField(k, rules[k]));
-    SESSION_FIELDS.forEach((k) => setField(k, session[k]));
-    if (typeof rules.dealer_hits_soft_17 === "boolean") {
-      document.querySelector(`input[name=dealer_hits_soft_17][value="${rules.dealer_hits_soft_17}"]`).checked = true;
+    // Setups saved before a rule existed don't mention it, so start from the game's own rules.
+    const game = Object.hasOwn(games, rules.game_mode) ? rules.game_mode : "standard";
+    $("game_mode").value = game;
+    setRules({ ...games[game].rules, ...rules });
+    refreshGame();
+    for (const name of Object.keys(paytables)) {
+      setField(sideId(name, "amount"), (s.side_bets || {})[name] || 0);
+      setField(sideId(name, "pays"), (rules.side_bet_paytables || {})[name] || Object.keys(paytables[name])[0]);
     }
+    if (Object.keys(s.side_bets || {}).length) $("side-bets").open = true;
+    const session = s.session || {};
+    SESSION_FIELDS.forEach((k) => setField(k, session[k]));
     if (typeof s.compare === "boolean") $("compare").checked = s.compare;
     $("shared_table").checked = session.shared_table === true; // absent in setups saved before it existed
     if (Number.isFinite(session.other_players)) setField("players", session.other_players + (sharedTable() ? 2 : 1));
@@ -316,6 +377,7 @@
     saveSettings();
   }
 
+  refreshGame();
   const DEFAULT_SETTINGS = readSettings();
   const saveSettings = () => store.set(SETTINGS_KEY, JSON.stringify(readSettings()));
   applySettings(readJSON(SETTINGS_KEY, null));
@@ -471,7 +533,9 @@
       result.play ? `play strategy ${result.play}` : "basic strategy (no play strategy in your code)",
       result.bet ? `bet strategy ${result.bet}` : "a flat table-minimum bet (no bet strategy in your code)",
     ];
-    $("used").textContent = `Ran ${yours.summary.sessions} sessions with ${used.join(" and ")}.`
+    const game = lastRun && games[lastRun.settings.rules.game_mode];
+    const where = game && game !== games.standard ? ` of ${game.label}` : "";
+    $("used").textContent = `Ran ${yours.summary.sessions} sessions${where} with ${used.join(" and ")}.`
       + (sharedRun() ? " Basic strategy with a flat bet sat at the same table." : "");
 
     renderTiles(yours.summary, base && base.summary);
@@ -498,10 +562,14 @@
       { label: "Average ending bankroll", value: money(s.mean_final), note: `Started with ${money(s.start)}`, base: b && money(b.mean_final) },
       { label: "Hands per session", value: round1(s.avg_hands), note: `Average bet ${money(s.avg_bet)}`, base: b && round1(b.avg_hands) },
     ];
+    if (s.side_edge_pct != null) {
+      tiles.push({ wide: true, label: "Side bets, return per $1", value: signedPct(s.side_edge_pct),
+        note: `${s.side_edge_se_pct == null ? "" : `95% range ± ${(1.96 * s.side_edge_se_pct).toFixed(2)}% · `}${money(s.side_mean_net, true)} per session` });
+    }
     $("tiles").innerHTML = "";
     for (const t of tiles) {
       const el = document.createElement("div");
-      el.className = "tile";
+      el.className = t.wide ? "tile tile-wide" : "tile";
       el.innerHTML = `<div class="tile-label"></div><div class="tile-value"></div>`;
       el.querySelector(".tile-label").textContent = t.label;
       const v = el.querySelector(".tile-value");
@@ -728,6 +796,8 @@
     ["Best 5% of sessions end above", "p95_net", (v) => money(v, true)],
     ["Return per $1 bet (player edge)", "edge_pct", (v) => signedPct(v)],
     ["Standard error of the edge", "edge_se_pct", (v) => (v == null ? "–" : `${v.toFixed(2)}%`)],
+    ["Side bets: return per $1 bet", "side_edge_pct", (v) => signedPct(v)],
+    ["Side bets: profit per session", "side_mean_net", (v) => money(v, true)],
     ["Profit per hand", "ev_per_hand", (v) => money(v, true)],
     ["Sessions that ended ahead", "prob_profit", (v) => pct(v)],
     ["Sessions that went broke", "prob_ruin", (v) => pct(v)],
@@ -740,7 +810,8 @@
 
   function renderStats(result) {
     const rows = [["", ...result.candidates.map((c) => c.name)]];
-    for (const [label, key, fmt] of STATS) rows.push([label, ...result.candidates.map((c) => fmt(c.summary[key]))]);
+    const shown = STATS.filter(([, key]) => !key.startsWith("side_") || key in result.candidates[0].summary);
+    for (const [label, key, fmt] of shown) rows.push([label, ...result.candidates.map((c) => fmt(c.summary[key]))]);
     fillTable($("stats-table"), rows);
   }
 

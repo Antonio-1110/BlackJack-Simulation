@@ -721,6 +721,9 @@ print(format_ramp(ramp))
 print(ramp_outlook(profile, ramp, bankroll=10_000, rounds=1_000))
 ```
 
+In the frontend, *Game → Load this game* sets a game mode's rules and moves profiles from
+one basic strategy to the right one; each profile has its own side bets.
+
 The frontend adds bankroll-over-time charts (median or mean, with a 5–95% band),
 profit histograms, the edge with its 95% range, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
 The CLI writes the same data to `results/<timestamp>/`.
@@ -884,6 +887,11 @@ range comes from comparing the two session by session (§9), and it decides whet
 difference is real or too close to call (and roughly how many sessions would settle it).
 **Seat the comparison player at your table** puts basic strategy in the next seat, and
 the hand log then shows its cards beside yours.
+
+**Game** switches the table to Free Bet, Spanish 21 or Blackjack Switch (§8). Basic
+strategy then means that game's own chart, for the baseline and for any part you leave
+out, and the page shows the import to build your own version on it. **Side bets** adds
+21+3 and Perfect Pairs to your bets, with their return reported separately.
 
 Your work stays in your browser: **Save as…** keeps the code and settings under a name,
 **Copy share link** packs them into the URL (nothing is uploaded), **Download .py** /

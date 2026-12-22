@@ -54,6 +54,11 @@
         <fieldset>
           <legend>Table</legend>
           <div class="field">
+            <label for="game_mode">Game</label>
+            <select id="game_mode"></select>
+            <small id="game-hint"></small>
+          </div>
+          <div class="field">
             <label for="players">Players at the table <output id="players-out"></output></label>
             <input type="range" id="players" min="1" max="7" value="1">
             <small>You plus other players using basic strategy. More players use up the shoe faster.</small>
@@ -102,15 +107,24 @@
               <select id="surrender">
                 <option value="none" selected>Not allowed</option>
                 <option value="late">Late surrender</option>
+                <option value="early">Early surrender</option>
               </select>
             </div>
             <div class="field check"><label><input type="checkbox" id="double_after_split" checked> Double after split</label></div>
+            <div class="field check"><label><input type="checkbox" id="double_any_cards"> Double on any number of cards</label></div>
+            <div class="field check"><label><input type="checkbox" id="double_rescue"> Surrender after doubling (rescue)</label></div>
             <div class="field check"><label><input type="checkbox" id="resplit_aces"> Re-split aces</label></div>
+            <div class="field check"><label><input type="checkbox" id="hit_split_aces"> Hit split aces</label></div>
             <div class="field check"><label><input type="checkbox" id="dealer_peeks" checked> Dealer peeks for blackjack</label></div>
             <div class="grid2">
               <div class="field"><label for="table_min">Table minimum</label><input type="number" id="table_min" min="1" value="10"></div>
               <div class="field"><label for="table_max">Table maximum</label><input type="number" id="table_max" min="1" value="1000"></div>
             </div>
+          </details>
+          <details id="side-bets">
+            <summary>Side bets</summary>
+            <div id="side-bet-fields"></div>
+            <small>Placed by you every round you play, 0 for none. They count toward your profit, but not toward the return or the verdict, which are about the main game.</small>
           </details>
         </fieldset>
 
@@ -192,6 +206,7 @@
   </footer>
 
   <script src="examples.js"></script>
+  <script src="games.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
