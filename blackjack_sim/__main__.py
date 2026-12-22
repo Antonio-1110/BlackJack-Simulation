@@ -3,16 +3,18 @@
     python -m blackjack_sim run configs/progressions.json --out results/progressions
     python -m blackjack_sim strategies
     python -m blackjack_sim dealer --decks 6 --h17
+    python -m blackjack_sim kelly configs/counting.json --candidate "Hi-Lo 1-12 + I18"
     python -m blackjack_sim init my_config.json
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import datetime
 
-from .engine import Rules
+from .engine import SYSTEMS, Rules
 from .simulation import ExperimentConfig, dealer_outcomes, run_experiment
 from .strategies import BET_STRATEGIES, PLAY_STRATEGIES
 
@@ -72,6 +74,81 @@ def _cmd_dealer(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_kelly(args: argparse.Namespace) -> int:
+    from .simulation import Candidate, kelly_ramp, profile_counts, ramp_outlook
+    from .simulation.stats import ratio_se
+    from .strategies.betting.ramp import format_ramp
+
+    cfg = ExperimentConfig.load(args.config)
+    names = [c.name for c in cfg.candidates]
+    name = args.candidate or names[0]
+    if name not in names:
+        raise ValueError(f"no candidate {name!r} in {args.config}; choose from {names}")
+    play = cfg.candidates[names.index(name)].play
+    rules, session = cfg.rules, cfg.session
+    if args.bankroll:
+        session.bankroll = args.bankroll
+    if args.sessions:
+        session.sessions = args.sessions
+    session.win_target = session.stop_loss = 0.0  # the formulas know neither
+    max_bet = min(args.max_bet or rules.table_max, rules.table_max)
+
+    print(f"Measuring the edge at each count over {args.rounds:,} rounds...", file=sys.stderr)
+    profile = profile_counts(rules, play, args.system, args.rounds, session.other_players,
+                             session.seed, args.workers)
+    ramp = kelly_ramp(profile, session.bankroll, args.fraction, rules.table_min, max_bet,
+                      args.chip, args.sit_out)
+    outlook = ramp_outlook(profile, ramp, session.bankroll, session.rounds)
+
+    print(f"Play of {name!r}, {args.system} count, bankroll {session.bankroll:,.0f}, "
+          f"{args.fraction:g} x Kelly\n")
+    print(f"{'count':>6}{'% of rounds':>13}{'edge %':>9}{'+/- se':>8}{'smoothed %':>12}{'bet':>9}")
+    for b in profile.bins:
+        share = b.rounds / profile.rounds
+        if share >= 0.001:
+            print(f"{b.count:>6}{100 * share:>13.2f}{100 * b.ev:>9.2f}{100 * b.ev_se:>8.2f}"
+                  f"{100 * profile.edge(b):>12.2f}{ramp[b.count]:>9,.0f}")
+    print("(counts below 0.1% of rounds not shown)\n")
+
+    bet = {"type": "count_table", "params": {"bets": format_ramp(ramp), "system": args.system}}
+    columns = {"analytic": outlook}
+    if args.check:
+        print(f"Simulating the ramp: {session.sessions} sessions of {session.rounds} rounds...", file=sys.stderr)
+        cfg.candidates = [Candidate("Kelly ramp", play=play, bet=bet)]
+        s = run_experiment(cfg, workers=args.workers, log_first_session=False).candidates[0]
+        total_rounds = sum(x.rounds for x in s.sessions)
+        columns["simulated"] = {
+            **s.summary,
+            "rounds_played_pct": 100 * sum(x.hands for x in s.sessions) / total_rounds,
+            "ev_per_round": sum(x.net for x in s.sessions) / total_rounds,
+            "ev_se": ratio_se([x.net for x in s.sessions], [x.rounds for x in s.sessions]),
+            "ror": s.summary["prob_ruin"],
+        }
+    rows = {
+        "avg_bet": "average bet",
+        "rounds_played_pct": "rounds played, %",
+        "edge_pct": "edge, % of bet",
+        "ev_per_round": "profit per round",
+        "ev_se": "  its standard error",
+        "di": "desirability index",
+        "score": "SCORE",
+        "n0": "N0, rounds",
+        "ror": f"risk of ruin, {session.rounds} rounds",
+        "ror_forever": "risk of ruin, forever",
+    }
+    print(f"{'':<28}" + "".join(f"{c:>14}" for c in columns))
+    for key, label in rows.items():
+        cells = [c.get(key) for c in columns.values()]
+        print(f"{label:<28}" + "".join(
+            f"{'-':>14}" if v is None or v != v else f"{v:>14,.4g}" if abs(v) < 1000 else f"{v:>14,.0f}"
+            for v in cells))
+    if args.sit_out:
+        print("\nSitting out makes bad counts last longer than the analytic column assumes, "
+              "so trust the simulated one.")
+    print(f"\nBet strategy for a config file:\n{json.dumps(bet)}")
+    return 0
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     ExperimentConfig().save(args.path)
     print(f"Wrote default config to {args.path}")
@@ -100,6 +177,21 @@ def main(argv: list[str] | None = None) -> int:
     dealer.add_argument("--trials", type=int, default=100_000)
     dealer.add_argument("--seed", type=int, default=0)
     dealer.set_defaults(func=_cmd_dealer)
+
+    kelly = sub.add_parser("kelly", help="Kelly bet ramp and risk of ruin for a candidate's play strategy")
+    kelly.add_argument("config", help="experiment config: supplies the rules, table, bankroll and play strategy")
+    kelly.add_argument("--candidate", help="whose play strategy to use (default: the first)")
+    kelly.add_argument("--system", default="hi_lo", choices=sorted(SYSTEMS), help="count the bets follow")
+    kelly.add_argument("--bankroll", type=float, help="override session.bankroll")
+    kelly.add_argument("--fraction", type=float, default=1.0, help="share of the full Kelly bet (0.5 = half Kelly)")
+    kelly.add_argument("--max-bet", type=float, help="largest bet (default: the table maximum)")
+    kelly.add_argument("--chip", type=float, default=5.0, help="round bets down to a multiple of this")
+    kelly.add_argument("--sit-out", action="store_true", help="bet nothing where the edge isn't positive")
+    kelly.add_argument("--rounds", type=int, default=1_000_000, help="rounds used to measure the edge")
+    kelly.add_argument("--sessions", type=int, help="override session.sessions for the simulated check")
+    kelly.add_argument("--no-check", dest="check", action="store_false", help="skip simulating the ramp")
+    kelly.add_argument("--workers", type=int, default=None, help="processes (default: all CPUs)")
+    kelly.set_defaults(func=_cmd_kelly)
 
     init = sub.add_parser("init", help="write a default config file")
     init.add_argument("path")

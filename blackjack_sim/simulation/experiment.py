@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import Candidate, ExperimentConfig
 from .replay import Tape, share_groups
+from .risk import session_risk
 from .session import SessionResult, run_session, session_rngs
 from .stats import interval_stats, paired_edge_difference
 
@@ -112,6 +113,13 @@ SUMMARY_COLUMNS: dict[str, str] = {
     "prob_ruin_ci_low": "P(ruin) 95% CI low",
     "prob_ruin_ci_high": "P(ruin) 95% CI high",
     "sessions_for_0_1pct": "Sessions for edge std error 0.1%",
+    "di": "Desirability index",
+    "di_ci_low": "Desirability index 95% CI low",
+    "di_ci_high": "Desirability index 95% CI high",
+    "score": "SCORE",
+    "n0": "N0 (rounds)",
+    "ror_analytic": "Analytic risk of ruin, this many rounds",
+    "ror_forever": "Analytic risk of ruin, playing forever",
 }
 
 
@@ -154,7 +162,10 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
         "sd_per_hand": float(math.sqrt(max(var_hand, 0.0))),
         "avg_max_drawdown": float(dd.mean()),
         "worst_max_drawdown": float(dd.max()),
-        **{k: (float("nan") if v is None else float(v)) for k, v in interval_stats(sessions).items()},
+        **{
+            k: (float("nan") if v is None else float(v))
+            for k, v in {**interval_stats(sessions), **session_risk(sessions)}.items()
+        },
     }
 
 
