@@ -10,6 +10,7 @@ from .experiment import (
     summarize,
 )
 from .session import SessionResult, run_session
+from .shared_table import run_shared_session
 
 __all__ = [
     "Candidate",
@@ -22,5 +23,6 @@ __all__ = [
     "dealer_outcomes",
     "run_experiment",
     "run_session",
+    "run_shared_session",
     "summarize",
 ]

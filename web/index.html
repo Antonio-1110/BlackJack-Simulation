@@ -52,6 +52,8 @@
             <label for="players">Players at the table <output id="players-out"></output></label>
             <input type="range" id="players" min="1" max="7" value="1">
             <small>You plus other players using basic strategy. More players use up the shoe faster.</small>
+            <div class="check"><label><input type="checkbox" id="shared_table"> Seat the comparison player at your table</label></div>
+            <small id="shared-hint">You share one shoe and one dealer, as in a casino. Turn it off for the most precise comparison.</small>
           </div>
           <div class="field">
             <label for="num_decks">Decks in the shoe <output id="num_decks-out"></output></label>
@@ -142,7 +144,7 @@
           <h3>Your edge against basic strategy</h3>
           <p class="verdict" id="verdict"></p>
           <div class="forest" id="forest" role="img" aria-label="Return per $1 bet with 95% ranges"></div>
-          <p class="chart-sub">Dots are the return per $1 bet; bars are the 95% range. When the bars overlap a lot, the run can't tell the two apart yet.</p>
+          <p class="chart-sub" id="edge-note"></p>
         </div>
 
         <div class="panel chart-card">

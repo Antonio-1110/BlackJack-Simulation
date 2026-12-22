@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from .config import Candidate, ExperimentConfig
 from .session import SessionResult, run_session
+from .shared_table import run_shared_session
 from .stats import interval_stats, paired_edge_difference
 
 if TYPE_CHECKING:
@@ -159,15 +160,23 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
 
 # ------------------------------------------------------------------- running
 def _run_chunk(
-    config_data: dict[str, Any], cand_index: int, start: int, stop: int, log_first: bool
-) -> tuple[int, int, list[SessionResult]]:
+    config_data: dict[str, Any], cand_index: int | None, start: int, stop: int, log_first: bool
+) -> dict[int, list[SessionResult]]:
+    """Sessions ``start`` to ``stop`` by candidate index: one candidate's, or
+    everybody's at a shared table when ``cand_index`` is None."""
     cfg = ExperimentConfig.from_dict(config_data)
+    if cand_index is None:
+        tables = [
+            run_shared_session(cfg.rules, cfg.session, cfg.candidates, i, record_log=log_first and i == 0)
+            for i in range(start, stop)
+        ]
+        return {ci: list(seat) for ci, seat in enumerate(zip(*tables))}
     cand = cfg.candidates[cand_index]
     out = [
         run_session(cfg.rules, cfg.session, cand, i, record_log=log_first and i == 0)
         for i in range(start, stop)
     ]
-    return cand_index, start, out
+    return {cand_index: out}
 
 
 def run_experiment(
@@ -181,7 +190,8 @@ def run_experiment(
 
     ``workers``: number of processes (``None`` = all CPUs, 1 = in-process).
     ``progress(done, total)`` is called as sessions complete.
-    Session ``i`` of every candidate uses the same shoe seed.
+    Session ``i`` of every candidate uses the same shoe seed, or is the same
+    table with ``config.session.shared_table``.
     """
     config.validate()
     t0 = time.perf_counter()
@@ -194,29 +204,29 @@ def run_experiment(
 
     jobs = [
         (ci, s, min(s + chunk_size, n_sessions))
-        for ci in range(n_cand)
+        for ci in ([None] if config.session.shared_table else range(n_cand))
         for s in range(0, n_sessions, chunk_size)
     ]
     collected: dict[int, dict[int, list[SessionResult]]] = {ci: {} for ci in range(n_cand)}
     done = 0
     data = config.to_dict()
 
+    def collect(start: int, chunk: dict[int, list[SessionResult]]) -> None:
+        nonlocal done
+        for ci, res in chunk.items():
+            collected[ci][start] = res
+            done += len(res)
+        if progress:
+            progress(done, total)
+
     if workers == 1:
         for ci, a, b in jobs:
-            _, _, res = _run_chunk(data, ci, a, b, log_first_session)
-            collected[ci][a] = res
-            done += len(res)
-            if progress:
-                progress(done, total)
+            collect(a, _run_chunk(data, ci, a, b, log_first_session))
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(_run_chunk, data, ci, a, b, log_first_session) for ci, a, b in jobs]
-            for fut in futures:
-                ci, a, res = fut.result()
-                collected[ci][a] = res
-                done += len(res)
-                if progress:
-                    progress(done, total)
+            for (_, a, _), fut in zip(jobs, futures):
+                collect(a, fut.result())
 
     results = []
     for ci, cand in enumerate(config.candidates):

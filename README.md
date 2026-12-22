@@ -245,7 +245,7 @@ class SimpleSpread(BetStrategy):
 | `d.hand_index` / `d.num_hands` | `int` | which of your hands this is, and how many you have (after splits) |
 | `d.rules` | `Rules` | the table rules (see §8), e.g. `d.rules.dealer_hits_soft_17` |
 | `d.shoe` | `ShoeView` | card-counting information (see below) |
-| `d.seat` | `int` | your seat number (0 in normal experiments) |
+| `d.seat` | `int` | your seat number (0 unless several profiles share a table, see §8) |
 
 ### A hand: `HandView`
 
@@ -505,7 +505,15 @@ writes a full default config to start from.
 **Session settings:** `rounds` (maximum per session), `sessions` (Monte Carlo
 repetitions), `bankroll`, `win_target` / `stop_loss` (end a session once up/down
 that much; 0 = off), `other_players` (extra basic-strategy seats that only use up
-cards) and `seed`.
+cards), `shared_table` and `seed`.
+
+**Several profiles at one table.** By default every profile plays alone, on the same
+shuffles as the others. With `"shared_table": true` they all sit at one table instead, in
+the order they are listed: they share the shoe, face the same dealer hands and see each
+other's cards (up to 7 seats, including `other_players`). Someone who goes broke or hits
+a limit leaves, and the rest play on. Use it to watch strategies side by side as in a
+casino (`configs/same_table.json` is an example). To measure a small difference, leave it
+off: playing the same cards cancels more of the luck than facing the same dealer does.
 
 **Table rules** (`blackjack_sim/engine/rules.py`):
 
@@ -558,7 +566,7 @@ paired interval is much tighter than comparing two separate intervals
 (`blackjack_sim/simulation/stats.py`).
 
 The frontend adds bankroll-over-time charts (median or mean, with a 5–95% band),
-profit histograms, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
+profit histograms, the edge with its 95% range, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
 The CLI writes the same data to `results/<timestamp>/`.
 
 ---
@@ -588,12 +596,13 @@ blackjack_sim/
 ├── simulation/
 │   ├── config.py           # ExperimentConfig <-> JSON
 │   ├── session.py          # one player + bankroll over N rounds
+│   ├── shared_table.py     # the same with several profiles at one table
 │   ├── experiment.py       # many sessions per profile, in parallel, + summary stats
 │   ├── stats.py            # confidence intervals and paired comparisons (pure Python)
 │   ├── analysis.py         # dealer outcome table (sanity check)
 │   └── export.py           # CSV output
 └── __main__.py             # CLI
-app/streamlit_app.py        # frontend
+app/streamlit_app.py        # frontend (label_layout.py places its chart labels)
 web/                        # the browser Strategy Lab (static page, Python via Pyodide)
 scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
@@ -687,8 +696,11 @@ trained policy as a `PlayStrategy` inside the experiment suite.
 simulation (rounds, sessions, bankroll, stop loss, win target), then hit **Run** to see
 your profit, your return per dollar bet, and how the bankroll moves over a session,
 next to basic strategy with a flat bet on the same cards. A verdict card charts your
-return per $1 with a 95% range against the baseline and says whether the difference is
-real or too close to call (and roughly how many sessions would settle it).
+return per $1 with a 95% range against the baseline, and the gap between the two. Its
+range comes from comparing the two session by session (§9), and it decides whether the
+difference is real or too close to call (and roughly how many sessions would settle it).
+**Seat the comparison player at your table** puts basic strategy in the next seat, and
+the hand log then shows its cards beside yours.
 
 Your work stays in your browser: **Save as…** keeps the code and settings under a name,
 **Copy share link** packs them into the URL (nothing is uploaded), **Download .py** /
