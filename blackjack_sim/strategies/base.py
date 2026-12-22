@@ -81,8 +81,6 @@ class Configurable:
 
 class PlayStrategy(Configurable, ABC):
     def __call__(self, decision: Decision) -> Action:
-        if decision.kind == "insurance":
-            return Action.INSURANCE if self.take_insurance(decision) else Action.NO_INSURANCE
         if decision.kind != "play":
             return self._answer(decision)
         action = self.play(decision)
@@ -95,7 +93,9 @@ class PlayStrategy(Configurable, ABC):
         """Return one of ``decision.legal``."""
 
     def _answer(self, decision: Decision) -> Action:
-        """The yes/no questions that only some rules ask."""
+        """The yes/no questions."""
+        if decision.kind == "insurance":
+            return Action.INSURANCE if self.take_insurance(decision) else Action.NO_INSURANCE
         if decision.kind == "early_surrender":
             return Action.SURRENDER if self.take_early_surrender(decision) else Action.NO_SURRENDER
         if decision.kind == "rescue":

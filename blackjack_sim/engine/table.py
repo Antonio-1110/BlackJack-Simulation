@@ -133,6 +133,12 @@ _STAND_ONLY = (Action.STAND,)
 _STAND_SPLIT = (Action.STAND, Action.SPLIT)
 _STAND_HIT = (Action.STAND, Action.HIT)
 _STAND_HIT_DOUBLE = (Action.STAND, Action.HIT, Action.DOUBLE)
+# First-decision actions, indexed by can_double + 2 * can_split + 4 * can_surrender.
+_FIRST_ACTIONS = tuple(
+    (Action.STAND, Action.HIT)
+    + (Action.DOUBLE,) * (i & 1) + (Action.SPLIT,) * (i >> 1 & 1) + (Action.SURRENDER,) * (i >> 2)
+    for i in range(8)
+)
 _SURRENDER_OR_NOT = (Action.SURRENDER, Action.NO_SURRENDER)
 _SWITCH_OR_NOT = (Action.SWITCH, Action.NO_SWITCH)
 
@@ -217,24 +223,18 @@ class Table:
 
         if not two_cards and not r.double_any_cards:
             return _STAND_HIT
-        hard = hand.hard
-        soft = hand.has_ace and hard <= 11
-        total = hard + 10 if soft else hard
-        can_double = (
-            (can_afford or r.is_free_double(len(cards), total, soft))
-            and r.can_double_total(total, soft)
-            and (not split_depth or r.double_after_split)
-        )
+        can_double = not split_depth or r.double_after_split
+        if can_double and (not can_afford or r.double_on != "any"):
+            hard = hand.hard
+            soft = hand.has_ace and hard <= 11
+            total = hard + 10 if soft else hard
+            can_double = r.can_double_total(total, soft) and (
+                can_afford or r.is_free_double(len(cards), total, soft)
+            )
         if not two_cards:
             return _STAND_HIT_DOUBLE if can_double else _STAND_HIT
-        actions = [Action.STAND, Action.HIT]
-        if can_double:
-            actions.append(Action.DOUBLE)
-        if can_split:
-            actions.append(Action.SPLIT)
-        if r.surrender != "none" and not split_depth:
-            actions.append(Action.SURRENDER)
-        return tuple(actions)
+        can_surrender = not split_depth and r.surrender != "none"
+        return _FIRST_ACTIONS[can_double + 2 * can_split + 4 * can_surrender]
 
     def _hand_finished(self, hand: Hand) -> bool:
         hard = hand.hard
@@ -279,38 +279,32 @@ class Table:
         active = [i for i in range(n) if bets[i] > 0]
         committed = [0.0] * n
         hands: dict[int, list[Hand]] = {}
+        switch = rules.switch
         starting: list[Hand] = []  # every hand that gets dealt, in dealing order
         for i in active:
-            committed[i] = 2 * bets[i] if rules.switch else bets[i]
+            bet = bets[i]
+            cost = 2 * bet if switch else bet
             if side_bets is not None and side_bets[i]:
-                committed[i] += sum(side_bets[i].values())
-            if committed[i] > funds[i] + _EPS:
-                raise ValueError(f"seat {i} bet {committed[i]} exceeds bankroll {funds[i]}")
-            hands[i] = [Hand(bets[i]), Hand(bets[i])] if rules.switch else [Hand(bets[i])]
+                cost += sum(side_bets[i].values())
+            if cost > funds[i] + _EPS:
+                raise ValueError(f"seat {i} bet {cost} exceeds bankroll {funds[i]}")
+            hands[i] = [Hand(bet), Hand(bet)] if switch else [Hand(bet)]
             starting += hands[i]
+            committed[i] = cost
 
         # ---- deal: one card each, dealer up, second card each, dealer hole
         dealer = Hand()
         if suited:
-            dealer.suits = []
+            self._deal_suited(starting, dealer)
+        else:
             for hand in starting:
-                hand.suits = []
-        for hand in starting:
-            hand.add(draw_seen())
-            if suited:
-                hand.suits.append(shoe.last_suit)
-        up = draw_seen()
-        dealer.add(up)
-        if suited:
-            dealer.suits.append(shoe.last_suit)
-        for hand in starting:
-            hand.add(draw_seen())
-            if suited:
-                hand.suits.append(shoe.last_suit)
-        if rules.dealer_peeks:
-            dealer.add(shoe.draw())  # face down: not observed yet
-            if suited:
-                dealer.suits.append(shoe.last_suit)
+                hand.add(draw_seen())
+            dealer.add(draw_seen())
+            for hand in starting:
+                hand.add(draw_seen())
+            if rules.dealer_peeks:
+                dealer.add(shoe.draw())  # face down: not observed yet
+        up = dealer.cards[0]
 
         # ---- side bets: settled right away, the main hand doesn't matter
         sides: dict[int, list[SideBetResult]] = {}
@@ -365,7 +359,7 @@ class Table:
         # ---- players act
         for i in active:
             seat_hands = hands[i]
-            if rules.switch:
+            if switch:
                 first, second = seat_hands
                 if first.cards[1] != second.cards[1]:  # otherwise nothing would change
                     action = yield Decision(
@@ -462,7 +456,7 @@ class Table:
                 if not (
                     hd.hard > 21
                     or hd.surrendered
-                    or hd.is_blackjack
+                    or (hd.hard == 11 and hd.is_blackjack)
                     or (charlie and len(hd.cards) >= charlie)
                     or (player_21_wins and hd.total == 21)
                 ):
@@ -479,6 +473,18 @@ class Table:
 
         return self._settle(bets, hands, insurance, dealer, dealer_bj, shuffled, sides)
 
+    def _deal_suited(self, starting: list[Hand], dealer: Hand) -> None:
+        """The initial deal, keeping the suits. Same order as the plain deal."""
+        shoe = self.shoe
+        for hand in (*starting, dealer, *starting):
+            if not hand.suits:
+                hand.suits = []
+            hand.add(shoe.draw_seen())
+            hand.suits.append(shoe.last_suit)
+        if self.rules.dealer_peeks:
+            dealer.add(shoe.draw())  # face down: not observed yet
+            dealer.suits.append(shoe.last_suit)
+
     # ------------------------------------------------------------- settlement
     def _settle(
         self,
@@ -494,20 +500,24 @@ class Table:
         dealer_total = dealer.total
         dealer_bust = dealer_total > 21
         push_22 = dealer_total == 22 and rules.dealer_22_pushes
+        charlie = rules.charlie_cards
         player_21_wins = rules.player_21_wins
+        switch = rules.switch
         obo = dealer_bj and not rules.dealer_peeks and rules.no_peek_original_bets_only
         results: list[SeatResult | None] = [None] * self.num_seats
 
         for i, seat_hands in hands.items():
             original_lost = False
             for hand in seat_hands:
-                b = hand.bet
-                own = b - hand.free_bet  # what the player loses; free bets cost nothing
+                b = hand.bet  # a loss costs b minus the casino's part, hand.free_bet
+                total = hand.hard  # hand.total, inlined: this runs for every hand
+                if total <= 11 and hand.has_ace:
+                    total += 10
                 if hand.surrendered and (
                     not dealer_bj or (rules.surrender == "early" and not hand.doubled)
                 ):
                     # Half the bet; after a double that is the original bet.
-                    hand.outcome, hand.net = Outcome.SURRENDER, -min(b / 2, own)
+                    hand.outcome, hand.net = Outcome.SURRENDER, -min(b / 2, b - hand.free_bet)
                 elif obo and not hand.is_blackjack:
                     # Original bets only: against a dealer blackjack the seat
                     # loses its original bet once, however many hands it split
@@ -523,31 +533,31 @@ class Table:
                         hand.net = -bets[i]
                         original_lost = True
                 elif hand.surrendered:
-                    hand.outcome, hand.net = Outcome.SURRENDER, -own
-                elif hand.is_bust:
-                    hand.outcome, hand.net = Outcome.BUST, -own
+                    hand.outcome, hand.net = Outcome.SURRENDER, hand.free_bet - b
+                elif hand.hard > 21:
+                    hand.outcome, hand.net = Outcome.BUST, hand.free_bet - b
                 elif dealer_bj and not (player_21_wins and hand.is_blackjack):
                     if hand.is_blackjack:
                         hand.outcome, hand.net = Outcome.PUSH, 0.0
                     else:
-                        hand.outcome, hand.net = Outcome.LOSE, -own
-                elif hand.is_blackjack:
+                        hand.outcome, hand.net = Outcome.LOSE, hand.free_bet - b
+                elif total == 21 and hand.is_blackjack:
                     hand.outcome, hand.net = Outcome.BLACKJACK, b * rules.blackjack_payout
-                elif rules.charlie_cards and len(hand.cards) >= rules.charlie_cards:
+                elif charlie and len(hand.cards) >= charlie:
                     hand.outcome, hand.net = Outcome.WIN, b
-                elif player_21_wins and hand.total == 21:
+                elif player_21_wins and total == 21:
                     payout = 1.0
                     if rules.bonus_21 and not hand.doubled:
                         payout = bonus_21_payout(hand.cards, hand.suits)
                     hand.outcome, hand.net = Outcome.WIN, b * payout
                 elif push_22:
                     hand.outcome, hand.net = Outcome.PUSH, 0.0
-                elif dealer_bust or hand.total > dealer_total:
+                elif dealer_bust or total > dealer_total:
                     hand.outcome, hand.net = Outcome.WIN, b
-                elif hand.total == dealer_total:
+                elif total == dealer_total:
                     hand.outcome, hand.net = Outcome.PUSH, 0.0
                 else:
-                    hand.outcome, hand.net = Outcome.LOSE, -own
+                    hand.outcome, hand.net = Outcome.LOSE, hand.free_bet - b
 
             ins = insurance[i]
             ins_net = (2 * ins if dealer_bj else -ins) if ins else 0.0
@@ -557,24 +567,26 @@ class Table:
             for hd in seat_hands:
                 net += hd.net
                 wagered += hd.bet - hd.free_bet
-            side = sides.get(i, ())
-            results[i] = SeatResult(
+            result = results[i] = SeatResult(
                 seat=i,
-                initial_bet=2 * bets[i] if rules.switch else bets[i],
+                initial_bet=bets[i],
                 hands=seat_hands,
                 insurance_bet=ins,
                 insurance_net=ins_net,
                 net=net + ins_net,
                 wagered=wagered + ins,
-                side_bets=side,
-                side_net=sum(s.net for s in side) if side else 0.0,
             )
+            if switch:
+                result.initial_bet = 2 * bets[i]
+            if i in sides:
+                result.side_bets = sides[i]
+                result.side_net = sum(s.net for s in sides[i])
 
         self.rounds_played += 1
-        return RoundResult(
-            results, list(dealer.cards), dealer_total, dealer_bj, shuffled,
-            dealer_suits=tuple(dealer.suits),
-        )
+        result = RoundResult(results, list(dealer.cards), dealer_total, dealer_bj, shuffled)
+        if dealer.suits:
+            result.dealer_suits = tuple(dealer.suits)
+        return result
 
 
 Policy = Callable[[Decision], Action]

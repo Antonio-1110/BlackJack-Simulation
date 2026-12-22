@@ -1,0 +1,41 @@
+{
+  "rules": {
+    "game_mode": "switch",
+    "num_decks": 6
+  },
+  "session": {
+    "rounds": 1000,
+    "sessions": 500,
+    "bankroll": 1000,
+    "win_target": 0,
+    "stop_loss": 0,
+    "other_players": 0,
+    "seed": 7
+  },
+  "candidates": [
+    {
+      "name": "Switch chart",
+      "play": {
+        "type": "switch_basic"
+      },
+      "bet": {
+        "type": "flat",
+        "params": {
+          "unit": 10
+        }
+      }
+    },
+    {
+      "name": "Ordinary basic strategy",
+      "play": {
+        "type": "basic"
+      },
+      "bet": {
+        "type": "flat",
+        "params": {
+          "unit": 10
+        }
+      }
+    }
+  ]
+}

@@ -77,14 +77,6 @@ def session_rngs(seed: int, session_index: int) -> tuple[random.Random, random.R
     )
 
 
-def clamp_bet(wanted: float, rules: Rules, bankroll: float) -> float:
-    """The bet really placed on each hand: within the table limits and what the
-    bankroll covers. 0 when the player sits out."""
-    if wanted <= 0:
-        return 0.0
-    return min(max(wanted, rules.table_min), rules.table_max, bankroll / rules.hands_per_seat)
-
-
 def affordable_side_bets(side_bets: dict[str, float], left: float) -> dict[str, float]:
     """The side bets, in order, that ``left`` (after the main bet) pays for."""
     placed = {}
@@ -120,7 +112,8 @@ def run_session(
     other_bets = [rules.table_min] * others
     other_funds = [math.inf] * others
 
-    min_bankroll = rules.table_min * rules.hands_per_seat
+    boxes = rules.hands_per_seat  # each gets the full bet
+    min_bankroll = rules.table_min * boxes
     side_bets = None
 
     start = bankroll = float(settings.bankroll)
@@ -132,9 +125,13 @@ def run_session(
             break
         shuffled = table.prepare_round()
         ctx = BetContext(r, bankroll, start, rules, table.shoe_view)
-        stake = clamp_bet(bet_strategy.bet(ctx), rules, bankroll)
+        wanted = bet_strategy.bet(ctx)
+        if wanted > 0:
+            stake = min(max(wanted, rules.table_min), rules.table_max, bankroll / boxes)
+        else:
+            stake = 0.0
         if candidate.side_bets:
-            left = bankroll - stake * rules.hands_per_seat
+            left = bankroll - stake * boxes
             side_bets = [affordable_side_bets(candidate.side_bets, left)] + [None] * others
         tc = HI_LO.true_count(table.shoe) if record_log else 0.0
 
