@@ -83,6 +83,8 @@ class PlayStrategy(Configurable, ABC):
     def __call__(self, decision: Decision) -> Action:
         if decision.kind == "insurance":
             return Action.INSURANCE if self.take_insurance(decision) else Action.NO_INSURANCE
+        if decision.kind != "play":
+            return self._answer(decision)
         action = self.play(decision)
         if action not in decision.legal:
             raise ValueError(f"{self.key} chose illegal {action} (legal: {decision.legal})")
@@ -92,7 +94,32 @@ class PlayStrategy(Configurable, ABC):
     def play(self, decision: Decision) -> Action:
         """Return one of ``decision.legal``."""
 
+    def _answer(self, decision: Decision) -> Action:
+        """The yes/no questions that only some rules ask."""
+        if decision.kind == "early_surrender":
+            return Action.SURRENDER if self.take_early_surrender(decision) else Action.NO_SURRENDER
+        if decision.kind == "rescue":
+            return Action.SURRENDER if self.rescue_double(decision) else Action.NO_SURRENDER
+        if decision.kind == "switch":
+            return Action.SWITCH if self.switch_cards(decision) else Action.NO_SWITCH
+        raise ValueError(f"unknown decision kind {decision.kind!r}")
+
     def take_insurance(self, decision: Decision) -> bool:
+        return False
+
+    def take_early_surrender(self, decision: Decision) -> bool:
+        """``surrender="early"``: give up half the bet against an Ace or ten
+        before the dealer checks for blackjack?"""
+        return False
+
+    def rescue_double(self, decision: Decision) -> bool:
+        """``double_rescue``: after doubling, give up the original bet and take
+        the doubled part back?"""
+        return False
+
+    def switch_cards(self, decision: Decision) -> bool:
+        """Blackjack Switch: swap the second cards of ``decision.hand`` and
+        ``decision.other_hand``?"""
         return False
 
 

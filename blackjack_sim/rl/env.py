@@ -198,11 +198,13 @@ class BlackjackEnv(gym.Env):
     # ------------------------------------------------------------ helpers
     def _advance(self, action: Action | None) -> Decision | None:
         """Send ``action`` into the round and return the next agent decision,
-        answering insurance ourselves when it is not offered to the agent."""
+        answering insurance ourselves when it is not offered to the agent. The
+        questions some rules add (early surrender, rescuing a double, switching
+        cards) are not in the action space and are always declined."""
         try:
             d = next(self._gen) if action is None else self._gen.send(action)
-            while d.kind == "insurance" and not self.offer_insurance:
-                d = self._gen.send(Action.NO_INSURANCE)
+            while d.kind != "play" and not (d.kind == "insurance" and self.offer_insurance):
+                d = self._gen.send(d.legal[1])  # legal is (yes, no)
         except StopIteration as stop:
             self._pending_result = stop.value
             return None

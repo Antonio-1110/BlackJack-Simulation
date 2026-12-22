@@ -78,6 +78,7 @@ def interval_stats(sessions: Sequence[SessionResult]) -> dict[str, float | None]
     """
     n = len(sessions)
     net = [s.net for s in sessions]
+    main_net = [s.main_net for s in sessions]  # the edge leaves side bets out
     bets = [s.initial_bet_total for s in sessions]
     hands = [float(s.hands) for s in sessions]
     out: dict[str, float | None] = {}
@@ -89,8 +90,8 @@ def interval_stats(sessions: Sequence[SessionResult]) -> dict[str, float | None]
         out[f"{key}_ci_high{suffix}"] = scale * (estimate + Z95 * se) if ok else None
 
     total_bet = sum(bets)
-    edge = sum(net) / total_bet if total_bet else None
-    edge_se = ratio_se(net, bets)
+    edge = sum(main_net) / total_bet if total_bet else None
+    edge_se = ratio_se(main_net, bets)
     interval("edge", edge, edge_se, 100.0, "_pct")
 
     total_hands = sum(hands)
@@ -117,6 +118,22 @@ def interval_stats(sessions: Sequence[SessionResult]) -> dict[str, float | None]
     return out
 
 
+def side_bet_stats(sessions: Sequence[SessionResult]) -> dict[str, float | None]:
+    """All side bets together, apart from the main game: return per unit bet
+    with its standard error (in %) and mean profit per session. Empty when no
+    side bet was placed."""
+    if not any(s.side_bets for s in sessions):
+        return {}
+    net = [s.side_net for s in sessions]
+    bets = [sum(wagered for _, wagered, _ in s.side_bets.values()) for s in sessions]
+    se = ratio_se(net, bets)
+    return {
+        "side_edge_pct": 100 * sum(net) / sum(bets),
+        "side_edge_se_pct": None if se is None else 100 * se,
+        "side_mean_net": sum(net) / len(net),
+    }
+
+
 def paired_edge_difference(
     a: Sequence[SessionResult], b: Sequence[SessionResult]
 ) -> dict[str, float | None]:
@@ -140,12 +157,12 @@ def paired_edge_difference(
     if not n or not tot_a or not tot_b:
         return {"diff_pct": None, "diff_se_pct": None, "diff_ci_low_pct": None,
                 "diff_ci_high_pct": None, "correlation": None}
-    ra = sum(s.net for s in a) / tot_a
-    rb = sum(s.net for s in b) / tot_b
+    ra = sum(s.main_net for s in a) / tot_a
+    rb = sum(s.main_net for s in b) / tot_b
     mean_a, mean_b = tot_a / n, tot_b / n
     # Linearised per-session contributions of each ratio estimator.
-    ua = [(s.net - ra * x) / mean_a for s, x in zip(a, bets_a)]
-    ub = [(s.net - rb * x) / mean_b for s, x in zip(b, bets_b)]
+    ua = [(s.main_net - ra * x) / mean_a for s, x in zip(a, bets_a)]
+    ub = [(s.main_net - rb * x) / mean_b for s, x in zip(b, bets_b)]
     diff = ra - rb
     if n < 2:
         se = corr = None

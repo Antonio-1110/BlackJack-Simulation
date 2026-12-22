@@ -31,7 +31,7 @@ class CountSystem:
     def true_count(self, shoe: Shoe | ShoeView) -> float:
         """Running count per remaining deck (balanced systems only make sense)."""
         unseen = shoe.total_cards - shoe.seen_total
-        return self.running_count(shoe) / ((unseen if unseen > 1 else 1) / 52.0)
+        return self.running_count(shoe) / ((unseen if unseen > 1 else 1) / shoe.cards_per_deck)
 
 
 #                   A   2    3    4    5    6    7    8    9   10

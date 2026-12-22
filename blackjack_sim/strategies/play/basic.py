@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from ...engine import HI_LO, Action, Decision
 from ..base import Param, PlayStrategy
 from ..registry import register_play
+from .surrender import rescue_doubled, surrender_early
 
 _COLUMNS = "2 3 4 5 6 7 8 9 T A"
 
@@ -302,6 +303,12 @@ class BasicStrategy(PlayStrategy):
 
     def take_insurance(self, d: Decision) -> bool:
         return self.deviations and HI_LO.true_count(d.shoe) >= INSURANCE_INDEX
+
+    def take_early_surrender(self, d: Decision) -> bool:
+        return surrender_early(d.hand, d.dealer_value, d.rules.num_decks, d.rules.dealer_hits_soft_17)
+
+    def rescue_double(self, d: Decision) -> bool:
+        return rescue_doubled(d.hand.total, d.dealer_value, d.rules.dealer_hits_soft_17)
 
 
 def _resolve(code: str, legal: tuple[Action, ...]) -> Action:

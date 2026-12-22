@@ -40,6 +40,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     with pd.option_context("display.width", 200, "display.max_columns", 50,
                            "display.float_format", "{:,.3f}".format):
         print(result.summary_frame().T)
+        side_rows = result.side_bet_rows()
+        if side_rows:
+            print("\nSide bets (edge_pct: simulated, exact_edge_pct: calculated)")
+            print(pd.DataFrame(side_rows).to_string(index=False))
 
     out = args.out or f"results/{datetime.now():%Y%m%d-%H%M%S}"
     write_results(result, out)
