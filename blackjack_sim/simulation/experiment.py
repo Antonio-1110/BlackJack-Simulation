@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .config import Candidate, ExperimentConfig
-from .session import SessionResult, run_session
+from .replay import Tape, share_groups
+from .session import SessionResult, run_session, session_rngs
 from .stats import interval_stats, paired_edge_difference
 
 if TYPE_CHECKING:
@@ -159,15 +160,21 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
 
 # ------------------------------------------------------------------- running
 def _run_chunk(
-    config_data: dict[str, Any], cand_index: int, start: int, stop: int, log_first: bool
-) -> tuple[int, int, list[SessionResult]]:
+    config_data: dict[str, Any], group: list[int], start: int, stop: int, log_first: bool
+) -> tuple[int, dict[int, list[SessionResult]]]:
+    """Sessions ``start`` to ``stop`` of every candidate in ``group``, which all
+    play the same cards (:func:`.replay.share_groups`)."""
     cfg = ExperimentConfig.from_dict(config_data)
-    cand = cfg.candidates[cand_index]
-    out = [
-        run_session(cfg.rules, cfg.session, cand, i, record_log=log_first and i == 0)
-        for i in range(start, stop)
-    ]
-    return cand_index, start, out
+    cands = [cfg.candidates[ci] for ci in group]
+    out: dict[int, list[SessionResult]] = {ci: [] for ci in group}
+    for i in range(start, stop):
+        log = log_first and i == 0
+        tape = None
+        if len(group) > 1 and not log:
+            tape = Tape(cfg.rules, cfg.session, cands[0], session_rngs(cfg.session.seed, i)[0])
+        for ci, cand in zip(group, cands):
+            out[ci].append(run_session(cfg.rules, cfg.session, cand, i, record_log=log, tape=tape))
+    return start, out
 
 
 def run_experiment(
@@ -176,12 +183,16 @@ def run_experiment(
     progress: ProgressFn | None = None,
     log_first_session: bool = True,
     chunk_size: int | None = None,
+    share_cards: bool = True,
 ) -> ExperimentResult:
     """Run every candidate for ``config.session.sessions`` sessions.
 
     ``workers``: number of processes (``None`` = all CPUs, 1 = in-process).
     ``progress(done, total)`` is called as sessions complete.
     Session ``i`` of every candidate uses the same shoe seed.
+    ``share_cards``: simulate candidates with the same play strategy once and
+    replay the cards under each bet strategy (:mod:`.replay`). Much faster, with
+    identical results; turn it off only to check that.
     """
     config.validate()
     t0 = time.perf_counter()
@@ -189,34 +200,35 @@ def run_experiment(
     n_cand = len(config.candidates)
     total = n_sessions * n_cand
     workers = (os.cpu_count() or 1) if workers is None else max(1, workers)
+    groups = share_groups(config.candidates) if share_cards else [[ci] for ci in range(n_cand)]
     if chunk_size is None:
-        chunk_size = max(1, min(50, math.ceil(total / (workers * 8))))
+        chunk_size = max(1, min(50, math.ceil(n_sessions * len(groups) / (workers * 8))))
 
     jobs = [
-        (ci, s, min(s + chunk_size, n_sessions))
-        for ci in range(n_cand)
+        (group, s, min(s + chunk_size, n_sessions))
+        for group in groups
         for s in range(0, n_sessions, chunk_size)
     ]
     collected: dict[int, dict[int, list[SessionResult]]] = {ci: {} for ci in range(n_cand)}
     done = 0
     data = config.to_dict()
 
-    if workers == 1:
-        for ci, a, b in jobs:
-            _, _, res = _run_chunk(data, ci, a, b, log_first_session)
-            collected[ci][a] = res
+    def collect(start: int, chunk: dict[int, list[SessionResult]]) -> None:
+        nonlocal done
+        for ci, res in chunk.items():
+            collected[ci][start] = res
             done += len(res)
-            if progress:
-                progress(done, total)
+        if progress:
+            progress(done, total)
+
+    if workers == 1:
+        for group, a, b in jobs:
+            collect(*_run_chunk(data, group, a, b, log_first_session))
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_run_chunk, data, ci, a, b, log_first_session) for ci, a, b in jobs]
+            futures = [pool.submit(_run_chunk, data, group, a, b, log_first_session) for group, a, b in jobs]
             for fut in futures:
-                ci, a, res = fut.result()
-                collected[ci][a] = res
-                done += len(res)
-                if progress:
-                    progress(done, total)
+                collect(*fut.result())
 
     results = []
     for ci, cand in enumerate(config.candidates):
