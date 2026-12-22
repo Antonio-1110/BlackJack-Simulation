@@ -37,7 +37,7 @@ dev setup, the tests and how work is split into issues.
 9. [Reading the results](#9-reading-the-results)
 10. [Project layout](#10-project-layout)
 11. [Validation and history](#11-validation-and-history)
-12. [Reinforcement learning: the Gymnasium environment](#12-reinforcement-learning-the-gymnasium-environment)
+12. [Reinforcement learning: the Gymnasium environments](#12-reinforcement-learning-the-gymnasium-environments)
 13. [The browser Strategy Lab](#13-the-browser-strategy-lab)
 
 ---
@@ -578,13 +578,17 @@ blackjack_sim/
 │   ├── registry.py         # "type" name -> class, used by JSON configs and the UI
 │   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + Illustrious 18
 │   ├── play/simple.py      # threshold, mimic dealer, legacy linear/sigmoid, random
+│   ├── play/trained.py     # plays a policy trained with rl/ (bundled ones in play/policies/)
 │   ├── betting/progressions.py  # flat, Martingale, Paroli, D'Alembert, Fibonacci,
 │   │                            # Oscar's Grind, 1-3-2-6, random volatility, proportional
 │   └── betting/counting.py      # true-count bet spread (with optional Wonging)
 ├── playground.py           # runs code typed into the browser Strategy Lab
-├── rl/                     # Gymnasium env (optional dependency)
+├── rl/                     # Gymnasium envs (optional dependency)
 │   ├── env.py              # BlackjackEnv: one round per episode, action masks
-│   └── agents.py           # random, basic-strategy and tabular Monte Carlo agents
+│   ├── agents.py           # random, basic-strategy and tabular Monte Carlo agents
+│   ├── betting.py          # BettingEnv: one session per episode, the agent sizes the bets
+│   ├── betting_agents.py   # any bet strategy, and a learned Kelly bettor
+│   └── policies.py         # save trained policies for the "trained" play strategy
 ├── simulation/
 │   ├── config.py           # ExperimentConfig <-> JSON
 │   ├── session.py          # one player + bankroll over N rounds
@@ -599,6 +603,7 @@ scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
 configs/*.json              # example experiments: progressions, counting, play strategies
 scripts/rl_vs_basic.py      # train a tabular agent and compare it with basic strategy
+scripts/rl_betting.py       # learn bet sizing from the count and compare bet strategies
 scripts/benchmark.py        # rounds per second for a few typical setups
 .github/workflows/          # tests + ruff on PRs and main; Pages build and deploy
 tests/                      # engine, strategy, simulation, RL env and README-example tests
@@ -629,7 +634,7 @@ and strategies never touch files or the UI.
 The Linear, Sigmoid and Discrete strategies live on as `linear`, `sigmoid` and
 `threshold`.
 
-## 12. Reinforcement learning: the Gymnasium environment
+## 12. Reinforcement learning: the Gymnasium environments
 
 `blackjack_sim.rl.BlackjackEnv` wraps the round engine as a
 [Gymnasium](https://gymnasium.farama.org/) environment. It needs the optional
@@ -665,16 +670,95 @@ print("random legal  ", evaluate(RandomAgent(0), env, 2_000, seed=1))
 
 `scripts/rl_vs_basic.py` trains a tabular Monte Carlo agent on the env and
 compares it with basic strategy and a random agent. With the defaults (500k
-training rounds) the learned agent agrees with the chart on about 89% of
-decisions and loses about 2.6% per round against basic strategy's 0.4 to 0.8%;
-more training rounds close the gap.
+training rounds) the learned agent agrees with the chart on about 85% of
+decisions and loses about 2% per round against basic strategy's 0.4 to 0.8%;
+more training rounds close most of the gap (see `monte_carlo` below).
 
 ```bash
 python scripts/rl_vs_basic.py --train 2000000 --eval 500000
 ```
 
-Still open from the roadmap: a bet-sizing env, and an adapter that runs a
-trained policy as a `PlayStrategy` inside the experiment suite.
+### Using a trained policy as a play strategy
+
+Add `--save my_policy.json` to that script (or call `save_agent(agent, path, env)`)
+and the `trained` play strategy can use the result anywhere a play strategy goes: a
+config, the CLI or the Streamlit app.
+
+```json
+{"name": "My policy", "play": {"type": "trained", "params": {"policy": "my_policy.json"}}, "bet": "flat"}
+```
+
+`policy` is a path to a `.json` file, relative to where you run the command, or the
+name of a policy that ships with the package. There is one, `monte_carlo` (the
+default): the tabular agent after 10 million rounds with 6 decks and late surrender.
+In a million rounds it lost 0.65% per bet against basic strategy's 0.49% (a gap of
+0.16 ± 0.17 points) and it agrees with the chart on about 95% of decisions. Most of the
+rest are close calls such as hard 16 against a ten. To repeat the comparison:
+
+```bash
+python -m blackjack_sim run configs/trained_policy.json
+```
+
+The file lists, per state, the actions from best to worst; the strategy plays the first
+legal one, and asks basic strategy about hands the policy never met. The best a play
+policy can do is match the optimal chart, so this is mainly a check that the env, the
+training and the simulator agree.
+
+A Stable-Baselines3 or sb3-contrib model trained on `BlackjackEnv` works too:
+`save_sb3(model, "ppo.json", env)` writes the settings to `ppo.json` and the model to
+`ppo.zip` beside it. Playing it needs the same library installed. Loading a model runs
+pickled code, so only open model files you trust.
+
+### Bet sizing: `BettingEnv`
+
+`BettingEnv` (`BlackjackSimBetting-v0`) turns it around: the agent picks the bet before
+each round and a fixed play strategy plays the hand.
+
+| | |
+|---|---|
+| Episode | one session: `bankroll` to start with, until it falls below the table minimum (terminated) or `rounds` rounds were played (truncated). The shoe carries over between episodes |
+| Observation | `Dict`: `true_count`, `running_count`, `cards_remaining` (unseen share of the shoe), `bankroll` (1 = the starting bankroll); plus `seen` with `shoe_composition=True`. It is taken after any shuffle that is due |
+| Action | `Discrete`: the bet levels `bet_units` × the table minimum, default 1, 2, 3, 4, 6, 8, 12. Include 0 to allow sitting out. A bet above the bankroll goes all in |
+| Reward | `reward="net"`: the round's result divided by the starting bankroll. `reward="log"`: the change in log bankroll |
+
+The two rewards ask for different things. The best policy for `net` bets the maximum on
+any edge, however small. The best policy for `log` is the Kelly bet, which weighs the edge
+against the risk to the bankroll.
+
+```python
+from blackjack_sim.rl import BetStrategyAgent, BettingEnv, KellyCountAgent, evaluate_betting
+
+env = BettingEnv(bankroll=5_000, rounds=200, reward="log")
+agent = KellyCountAgent(env, fraction=0.5)  # half Kelly
+agent.train(20_000, seed=0)  # use a million or more for a stable estimate
+print(f"edge = {agent.intercept:+.2%} {agent.slope:+.2%} per true count")
+
+print("learned", evaluate_betting(agent, env, 10, seed=1))
+print("flat   ", evaluate_betting(BetStrategyAgent(env, "flat"), env, 10, seed=1))
+```
+
+`KellyCountAgent` learns how the edge depends on the true count from flat bets, then
+picks the level with the best expected log growth. `BetStrategyAgent` runs any strategy
+from section 3 through the env, and gives the same bankrolls as the experiment suite
+when the levels include the strategy's bets.
+
+Trained on 2 million rounds of the default game, the agent finds an edge of −0.44% plus
+0.52% per true count, close to the textbook rule of half a percent per count. Over 2,000
+sessions of 1,000 rounds from a bankroll of 5,000 at a 10 to 120 table spread:
+
+| Bets | Profit per session | Edge per unit bet |
+|---|---|---|
+| Flat minimum | −29 ± 8 | −0.29% |
+| Hi-Lo spread 1-12 | +141 ± 25 | +0.69% |
+| Learned, half Kelly | +34 ± 13 | +0.27% |
+| Learned, full Kelly | +112 ± 21 | +0.67% |
+
+(± is one standard error.) The bets alone turn a losing game into a winning one. The
+differences in log growth between the bettors are still within the noise at this size.
+
+```bash
+python scripts/rl_betting.py --train 2000000 --sessions 2000
+```
 
 ---
 

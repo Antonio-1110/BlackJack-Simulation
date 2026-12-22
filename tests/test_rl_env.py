@@ -193,3 +193,45 @@ def test_learning_agent_beats_random():
     learned = evaluate(agent, env, 5_000, seed=1)
     rand = evaluate(RandomAgent(0), env, 5_000, seed=1)
     assert learned.mean > rand.mean + 0.2
+
+
+def test_learning_ignores_rounds_without_a_choice():
+    """A dealer blackjack must not count as a lost "stand" on that hand."""
+    env, _, info = stacked([K, 10, 9, A])  # 19 vs 10, dealer has blackjack
+    assert info["auto"]
+    agent = QLearningAgent(env.action_space.n, seed=0)
+    env.reset = lambda **kw: (env._obs(), {**env._info(), "auto": env.decision is None})
+    agent.train(env, 1)
+    assert not agent.n
+
+
+def test_learning_credits_only_greedy_continuations():
+    """Moves before an exploratory one get no credit; the exploratory one does."""
+
+    class TwoStep:
+        """Two decisions, then a reward of -1."""
+
+        def reset(self, seed=None):
+            self.t = 0
+            return self._obs(), {"action_mask": np.ones(2, bool), "auto": False}
+
+        def _obs(self):
+            return {"player_total": self.t, "soft": 0, "pair": 0, "dealer_upcard": 1,
+                    "num_cards": 2, "num_hands": 1}
+
+        def step(self, action):
+            self.t += 1
+            done = self.t == 2
+            return self._obs(), -1.0 if done else 0.0, done, False, {
+                "action_mask": np.ones(2, bool), "auto": False}
+
+    class Scripted(QLearningAgent):
+        script = [0, 1]  # greedy (all values are 0, so action 0), then exploratory
+
+        def act(self, obs, info):
+            return self.script[obs["player_total"]]
+
+    agent = Scripted(2)
+    agent.train(TwoStep(), 1)
+    counts = {key[0]: n.tolist() for key, n in agent.n.items()}
+    assert counts == {1: [0, 1]}
