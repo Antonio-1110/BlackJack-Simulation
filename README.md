@@ -532,6 +532,38 @@ To add a new variant, add a field to `Rules` and read it in
 `blackjack_sim/engine/table.py`. Add a widget for it in `rules_sidebar()` in the
 app.
 
+### The optimal strategy for any rules
+
+Printed charts cover the common games. For anything else, let the calculator work the
+best play out from the rules:
+
+```bash
+python -m blackjack_sim optimal --decks 6 --no-peek --charlie 5   # chart and house edge
+```
+
+It is also a play strategy, so it can be simulated next to the others:
+`{"type": "optimal"}`, or with `"params": {"exact_cards": true}` to play by the exact
+cards instead of the total. The first run with a new rule set takes a few extra seconds.
+From Python:
+
+```python
+from blackjack_sim import Rules
+from blackjack_sim.optimal import Calculator
+
+calc = Calculator(Rules(num_decks=1, dealer_hits_soft_17=True))
+print(calc.action_evs((10, 2), 4))   # expected value of each action for 10,2 v 4
+```
+
+It assumes a fresh shoe, and raises an error for a rule it doesn't model.
+
+### Index plays for card counters
+
+`{"type": "basic", "params": {"deviations": true, "system": "zen"}}` changes plays with
+the count: the Illustrious 18 (insurance among them) and, where late surrender is allowed,
+the Fab 4. `system` is any counting system from §4. Give the `count_spread` bet strategy
+the same one. KO's indices use a true count corrected for its built-in drift, not the raw
+running count.
+
 ---
 
 ## 9. Reading the results
@@ -576,11 +608,14 @@ blackjack_sim/
 ├── strategies/
 │   ├── base.py             # PlayStrategy / BetStrategy interfaces + Param schema
 │   ├── registry.py         # "type" name -> class, used by JSON configs and the UI
-│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + Illustrious 18
+│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + index plays
+│   ├── play/indices.py     # Illustrious 18 and Fab 4 numbers for every counting system
+│   ├── play/optimal.py     # plays what optimal.py works out for the table's rules
 │   ├── play/simple.py      # threshold, mimic dealer, legacy linear/sigmoid, random
 │   ├── betting/progressions.py  # flat, Martingale, Paroli, D'Alembert, Fibonacci,
 │   │                            # Oscar's Grind, 1-3-2-6, random volatility, proportional
 │   └── betting/counting.py      # true-count bet spread (with optional Wonging)
+├── optimal.py              # exact EVs, best chart and house edge from the rules
 ├── playground.py           # runs code typed into the browser Strategy Lab
 ├── rl/                     # Gymnasium env (optional dependency)
 │   ├── env.py              # BlackjackEnv: one round per episode, action masks
@@ -599,6 +634,7 @@ scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
 configs/*.json              # example experiments: progressions, counting, play strategies
 scripts/rl_vs_basic.py      # train a tabular agent and compare it with basic strategy
+scripts/compute_indices.py  # recompute the index plays
 scripts/benchmark.py        # rounds per second for a few typical setups
 .github/workflows/          # tests + ruff on PRs and main; Pages build and deploy
 tests/                      # engine, strategy, simulation, RL env and README-example tests
@@ -617,6 +653,10 @@ and strategies never touch files or the UI.
   (published ≈ −0.40%).
 - H17 costs about 0.2%, late surrender saves about 0.08%, and 6:5 costs about 1.4%.
 - Dealer bust rates match an exact infinite-deck calculation (`python -m blackjack_sim dealer`).
+
+- The calculator in `optimal.py` reproduces the 6-deck chart cell for cell and puts that
+  game at −0.41%. The engine's simulated results agree with its exact edges, no-hole-card
+  and Charlie games included.
 
 **Changes from the original prototype.** Fixed in the old `blackjack.py`:
 

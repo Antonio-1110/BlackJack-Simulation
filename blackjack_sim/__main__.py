@@ -3,6 +3,7 @@
     python -m blackjack_sim run configs/progressions.json --out results/progressions
     python -m blackjack_sim strategies
     python -m blackjack_sim dealer --decks 6 --h17
+    python -m blackjack_sim optimal --decks 2 --h17 --surrender late
     python -m blackjack_sim init my_config.json
 """
 
@@ -13,6 +14,8 @@ import sys
 from datetime import datetime
 
 from .engine import Rules
+from .engine.rules import DOUBLE_OPTIONS
+from .optimal import optimal_chart
 from .simulation import ExperimentConfig, dealer_outcomes, run_experiment
 from .strategies import BET_STRATEGIES, PLAY_STRATEGIES
 
@@ -72,6 +75,21 @@ def _cmd_dealer(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_optimal(args: argparse.Namespace) -> int:
+    rules = Rules(
+        num_decks=args.decks, dealer_hits_soft_17=args.h17, double_after_split=not args.no_das,
+        surrender=args.surrender, dealer_peeks=not args.no_peek, double_on=args.double_on,
+        blackjack_payout=args.payout, charlie_cards=args.charlie,
+    )
+    chart = optimal_chart(rules)
+    print("H hit, S stand, D double (else hit), Ds double (else stand), P split,\n"
+          "Rh/Rs/Rp surrender (else hit/stand/split)\n")
+    print(chart)
+    print(f"\nPlayer edge: {100 * chart.edge():.3f}% with this chart, "
+          f"{100 * chart.calculator.edge():.3f}% playing the exact cards")
+    return 0
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     ExperimentConfig().save(args.path)
     print(f"Wrote default config to {args.path}")
@@ -100,6 +118,17 @@ def main(argv: list[str] | None = None) -> int:
     dealer.add_argument("--trials", type=int, default=100_000)
     dealer.add_argument("--seed", type=int, default=0)
     dealer.set_defaults(func=_cmd_dealer)
+
+    opt = sub.add_parser("optimal", help="work out the best strategy and the edge for a rule set")
+    opt.add_argument("--decks", type=int, default=6)
+    opt.add_argument("--h17", action="store_true", help="dealer hits soft 17")
+    opt.add_argument("--no-das", action="store_true", help="no double after split")
+    opt.add_argument("--no-peek", action="store_true", help="European no-hole-card game")
+    opt.add_argument("--double-on", default="any", choices=DOUBLE_OPTIONS)
+    opt.add_argument("--surrender", default="none", choices=("none", "late"))
+    opt.add_argument("--payout", type=float, default=1.5, help="blackjack payout (1.5 = 3:2)")
+    opt.add_argument("--charlie", type=int, default=0, help="this many cards win outright (0 = off)")
+    opt.set_defaults(func=_cmd_optimal)
 
     init = sub.add_parser("init", help="write a default config file")
     init.add_argument("path")
