@@ -99,3 +99,13 @@ def test_lab_seats_the_baseline_at_your_table():
     assert "base_net" not in pg.run(BET, {"session": {**session, "shared_table": False}})["log"][0]
     with pytest.raises(ValueError, match="7 seats"):
         pg.run(BET, {"session": {**session, "other_players": 6}})
+
+
+def test_a_shared_table_never_replays_cards():
+    cfg = config()
+    cfg.candidates = [FLAT, FLAT20, MART]  # the same play strategy: they would share cards apart
+    a, b = (run_experiment(cfg, share_cards=share) for share in (True, False))
+    assert [c.sessions for c in a.candidates] == [c.sessions for c in b.candidates]
+    assert a.candidates[0].sessions[1:] == [
+        run_shared_session(cfg.rules, cfg.session, cfg.candidates, i)[0] for i in range(1, cfg.session.sessions)
+    ]
