@@ -33,6 +33,17 @@ class CountSystem:
         unseen = shoe.total_cards - shoe.seen_total
         return self.running_count(shoe) / ((unseen if unseen > 1 else 1) / 52.0)
 
+    def balanced_true_count(self, shoe: Shoe | ShoeView) -> float:
+        """``true_count``, made to average zero for unbalanced systems too: the
+        running count is first corrected by what it gains per card on average
+        (4 per deck for KO). This is what the play indices use."""
+        if self.balanced:
+            return self.true_count(shoe)
+        drift = (sum(self.tags[:9]) + 4 * self.tags[9]) / 13
+        unseen = shoe.total_cards - shoe.seen_total
+        rc = self.running_count(shoe) - drift * shoe.seen_total
+        return rc / ((unseen if unseen > 1 else 1) / 52.0)
+
 
 #                   A   2    3    4    5    6    7    8    9   10
 HI_LO = CountSystem("Hi-Lo", (-1, 1, 1, 1, 1, 1, 0, 0, 0, -1))
