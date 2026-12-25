@@ -19,16 +19,25 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # run without installing
 
-from blackjack_sim.rl import BasicStrategyAgent, BlackjackEnv, QLearningAgent, RandomAgent, evaluate  # noqa: E402
+from blackjack_sim.rl import (  # noqa: E402
+    BasicStrategyAgent,
+    BlackjackEnv,
+    QLearningAgent,
+    RandomAgent,
+    evaluate,
+    save_agent,
+)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--train", type=int, default=500_000, help="training rounds for the learned agent")
     ap.add_argument("--eval", type=int, default=200_000, help="evaluation rounds per agent")
-    ap.add_argument("--epsilon", type=float, default=0.1)
+    ap.add_argument("--epsilon", type=float, default=0.3)
     ap.add_argument("--rules", type=json.loads, default=None, help="Rules overrides as JSON")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--save", metavar="FILE.json",
+                    help="save the learned policy, for the 'trained' play strategy")
     args = ap.parse_args()
 
     env = BlackjackEnv(rules=args.rules)
@@ -36,6 +45,9 @@ def main() -> None:
     t = time.perf_counter()
     agent.train(env, args.train, seed=args.seed)
     print(f"trained on {args.train:,} rounds in {time.perf_counter() - t:.0f}s ({len(agent.q):,} states)")
+    if args.save:
+        save_agent(agent, args.save, env, trained_rounds=args.train, epsilon=args.epsilon, seed=args.seed)
+        print(f"saved to {args.save}")
 
     agents = {
         "basic strategy": BasicStrategyAgent(env),

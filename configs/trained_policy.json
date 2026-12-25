@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "num_decks": 6,
+    "penetration": 0.75,
+    "surrender": "late"
+  },
+  "session": {
+    "rounds": 1000,
+    "sessions": 1000,
+    "bankroll": 100000,
+    "seed": 7
+  },
+  "candidates": [
+    {"name": "Basic strategy", "play": "basic", "bet": "flat"},
+    {
+      "name": "Trained (Monte Carlo)",
+      "play": {"type": "trained", "params": {"policy": "monte_carlo"}},
+      "bet": "flat"
+    },
+    {"name": "Mimic the dealer", "play": "mimic_dealer", "bet": "flat"}
+  ]
+}

@@ -26,6 +26,9 @@ blackjack-sim = "blackjack_sim.__main__:main"
 [tool.setuptools.packages.find]
 include = ["blackjack_sim*"]
 
+[tool.setuptools.package-data]
+"blackjack_sim.strategies.play" = ["policies/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

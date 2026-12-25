@@ -66,6 +66,10 @@ class QLearningAgent:
     of every (state, action) in an episode is just the episode's reward.
     Illegal actions are never chosen: exploration and the greedy choice both
     respect the action mask.
+
+    An action is only credited with a return if the agent played its best
+    guesses from there on. Otherwise hitting would look worse than it is, for
+    being followed by random moves now and then.
     """
 
     def __init__(self, n_actions: int, epsilon: float = 0.1, seed: int | None = None) -> None:
@@ -80,8 +84,11 @@ class QLearningAgent:
         legal = np.flatnonzero(info["action_mask"])
         if self.training and self.rng.random() < self.epsilon:
             return int(self.rng.choice(legal))
-        q = self.q[state_key(obs)]
-        return int(legal[np.argmax(q[legal])])
+        return self.greedy(obs, info)
+
+    def greedy(self, obs: dict, info: dict) -> int:
+        legal = np.flatnonzero(info["action_mask"])
+        return int(legal[np.argmax(self.q[state_key(obs)][legal])])
 
     def learn(self, trajectory: list[tuple[tuple, int]], ret: float) -> None:
         for key, action in trajectory:
@@ -93,13 +100,20 @@ class QLearningAgent:
         obs, info = env.reset(seed=seed)
         for _ in range(episodes):
             trajectory, ret, done = [], 0.0, False
+            # A round that ended by itself (say, a dealer blackjack) has one
+            # forced "stand". It was no choice, so it must not count against
+            # standing on that hand.
+            auto = info["auto"]
             while not done:
                 a = self.act(obs, info)
+                if a != self.greedy(obs, info):
+                    trajectory.clear()  # what came before led to a random move
                 trajectory.append((state_key(obs), a))
                 obs, r, term, trunc, info = env.step(a)
                 ret += r
                 done = term or trunc
-            self.learn(trajectory, ret)
+            if not auto:
+                self.learn(trajectory, ret)
             obs, info = env.reset()
         self.training = False
 
