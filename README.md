@@ -255,7 +255,7 @@ class SimpleSpread(BetStrategy):
 | `d.hand_index` / `d.num_hands` | `int` | which of your hands this is, and how many you have (after splits) |
 | `d.rules` | `Rules` | the table rules (see §8), e.g. `d.rules.dealer_hits_soft_17` |
 | `d.shoe` | `ShoeView` | card-counting information (see below) |
-| `d.seat` | `int` | your seat number (0 in normal experiments) |
+| `d.seat` | `int` | your seat number (0 unless several profiles share a table, see §8) |
 | `d.other_hand` | `HandView` or `None` | your second hand, only for the switch question |
 
 ### A hand: `HandView`
@@ -491,6 +491,12 @@ failing test.
   the simulator models.
 - **Keep state in `reset()`, not `__init__`.** Otherwise one session's streak
   leaks into the next.
+- **Say so if your play strategy ignores the bet.** Set `ignores_bet = True` on the
+  class when every choice depends only on the cards, the count and the rules: not on
+  `d.hand.bet`, `self.rng` or anything remembered between decisions. Profiles that share
+  such a play strategy are then simulated once and replayed under each bet strategy,
+  with identical results (eight progressions run about 2.5 times faster). Built-in
+  basic, threshold and mimic-dealer already do; subclasses have to repeat it.
 - **Use `self.rng` for anything random.** A play strategy that uses randomness, or
   draws a different number of cards, will drift onto different cards than the
   baseline. That's still fair, just noisier to compare.
@@ -520,7 +526,15 @@ writes a full default config to start from.
 **Session settings:** `rounds` (maximum per session), `sessions` (Monte Carlo
 repetitions), `bankroll`, `win_target` / `stop_loss` (end a session once up/down
 that much; 0 = off), `other_players` (extra basic-strategy seats that only use up
-cards) and `seed`.
+cards), `shared_table` and `seed`.
+
+**Several profiles at one table.** By default every profile plays alone, on the same
+shuffles as the others. With `"shared_table": true` they all sit at one table instead, in
+the order they are listed: they share the shoe, face the same dealer hands and see each
+other's cards (up to 7 seats, including `other_players`). Someone who goes broke or hits
+a limit leaves, and the rest play on. Use it to watch strategies side by side as in a
+casino (`configs/same_table.json` is an example). To measure a small difference, leave it
+off: playing the same cards cancels more of the luck than facing the same dealer does.
 
 **Candidates** can also place side bets every round they play:
 `"side_bets": {"21+3": 5, "perfect_pairs": 5}` (see below).
@@ -608,6 +622,39 @@ To add a new variant, add a field to `Rules` and read it in
 `blackjack_sim/engine/table.py`. Add a widget for it in `rules_sidebar()` in the
 app.
 
+### The optimal strategy for any rules
+
+Printed charts cover the common games. For anything else, let the calculator work the
+best play out from the rules:
+
+```bash
+python -m blackjack_sim optimal --decks 6 --no-peek --charlie 5   # chart and house edge
+```
+
+It is also a play strategy, so it can be simulated next to the others:
+`{"type": "optimal"}`, or with `"params": {"exact_cards": true}` to play by the exact
+cards instead of the total. The first run with a new rule set takes a few extra seconds.
+From Python:
+
+```python
+from blackjack_sim import Rules
+from blackjack_sim.optimal import Calculator
+
+calc = Calculator(Rules(num_decks=1, dealer_hits_soft_17=True))
+print(calc.action_evs((10, 2), 4))   # expected value of each action for 10,2 v 4
+```
+
+It assumes a fresh shoe, and raises an error for a rule it doesn't model, such as the game
+modes, early surrender and rescuing a double.
+
+### Index plays for card counters
+
+`{"type": "basic", "params": {"deviations": true, "system": "zen"}}` changes plays with
+the count: the Illustrious 18 (insurance among them) and, where late surrender is allowed,
+the Fab 4. `system` is any counting system from §4. Give the `count_spread` bet strategy
+the same one. KO's indices use a true count corrected for its built-in drift, not the raw
+running count.
+
 ---
 
 ## 9. Reading the results
@@ -634,8 +681,48 @@ percentage points with a paired 95% interval. Profiles play the same shuffles, s
 paired interval is much tighter than comparing two separate intervals
 (`blackjack_sim/simulation/stats.py`).
 
+### Card counting metrics and risk of ruin
+
+These columns come from the profit and variance per round, not from counting ruined
+sessions, so you can hold them against the simulated numbers. "Per round" includes the
+rounds you sat out.
+
+| Column | Meaning |
+|---|---|
+| `di` (`di_ci_low`, `di_ci_high`) | desirability index: 1000 × profit per round ÷ its standard deviation. Compares bet spreads and games regardless of bet size |
+| `score` | SCORE = DI²: expected profit per 100 rounds for a Kelly bettor with a $10,000 bankroll. Empty without a positive edge |
+| `n0` | rounds until the expected profit equals one standard deviation. Lower is better; empty without a positive edge |
+| `ror_analytic` | risk of ruin within the session's rounds, from the random-walk formula. Compare with `prob_ruin` |
+| `ror_forever` | risk of ruin if you never stop: `exp(-2 × profit × bankroll ÷ variance)`, or 1 without an edge |
+
+SCORE and N0 magnify noise, so check the interval on `di` first: if it includes 0, the
+run is too short to say the profile wins at all. The formulas assume bets that are flat
+or follow the count. For bets that chase past results, such as a Martingale, trust
+`prob_ruin`. They also ignore a win target or stop loss.
+
+**Kelly bet ramps.** `kelly` measures the edge at each count for a profile's play
+strategy, works out the bet per count that makes the bankroll grow fastest, and prints
+the analytic outlook next to a simulation of that ramp:
+
+```bash
+python -m blackjack_sim kelly configs/counting.json --candidate "Hi-Lo 1-12 + I18" --fraction 0.5
+```
+
+It ends with a `count_table` bet strategy to paste into a config. The same from Python:
+
+```python
+from blackjack_sim import Rules
+from blackjack_sim.simulation import kelly_ramp, profile_counts, ramp_outlook
+from blackjack_sim.strategies.betting.ramp import format_ramp
+
+profile = profile_counts(Rules(), "basic", system="hi_lo", rounds=20_000)  # use 1,000,000 or more
+ramp = kelly_ramp(profile, bankroll=10_000, fraction=0.5, min_bet=10, max_bet=200)
+print(format_ramp(ramp))
+print(ramp_outlook(profile, ramp, bankroll=10_000, rounds=1_000))
+```
+
 The frontend adds bankroll-over-time charts (median or mean, with a 5–95% band),
-profit histograms, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
+profit histograms, the edge with its 95% range, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
 The CLI writes the same data to `results/<timestamp>/`.
 
 ---
@@ -655,13 +742,17 @@ blackjack_sim/
 ├── strategies/
 │   ├── base.py             # PlayStrategy / BetStrategy interfaces + Param schema
 │   ├── registry.py         # "type" name -> class, used by JSON configs and the UI
-│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + Illustrious 18
+│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + index plays
+│   ├── play/indices.py     # Illustrious 18 and Fab 4 numbers for every counting system
+│   ├── play/optimal.py     # plays what optimal.py works out for the table's rules
 │   ├── play/game_modes.py  # charts for Free Bet, Spanish 21 and Blackjack Switch
 │   ├── play/surrender.py   # when basic strategy surrenders early or rescues a double
 │   ├── play/simple.py      # threshold, mimic dealer, legacy linear/sigmoid, random
 │   ├── betting/progressions.py  # flat, Martingale, Paroli, D'Alembert, Fibonacci,
 │   │                            # Oscar's Grind, 1-3-2-6, random volatility, proportional
-│   └── betting/counting.py      # true-count bet spread (with optional Wonging)
+│   ├── betting/counting.py      # true-count bet spread (with optional Wonging)
+│   └── betting/ramp.py          # a bet for each count, e.g. a Kelly ramp
+├── optimal.py              # exact EVs, best chart and house edge from the rules
 ├── playground.py           # runs code typed into the browser Strategy Lab
 ├── rl/                     # Gymnasium env (optional dependency)
 │   ├── env.py              # BlackjackEnv: one round per episode, action masks
@@ -669,18 +760,22 @@ blackjack_sim/
 ├── simulation/
 │   ├── config.py           # ExperimentConfig <-> JSON
 │   ├── session.py          # one player + bankroll over N rounds
+│   ├── shared_table.py     # the same with several profiles at one table
 │   ├── experiment.py       # many sessions per profile, in parallel, + summary stats
 │   ├── stats.py            # confidence intervals and paired comparisons (pure Python)
+│   ├── replay.py           # simulate the cards once, replay them under many bet strategies
+│   ├── risk.py             # risk of ruin, SCORE / N0 / DI, Kelly ramps (pure Python)
 │   ├── analysis.py         # dealer outcome table, exact side bet edges
 │   └── export.py           # CSV output
 └── __main__.py             # CLI
-app/streamlit_app.py        # frontend
+app/streamlit_app.py        # frontend (label_layout.py places its chart labels)
 web/                        # the browser Strategy Lab (static page, Python via Pyodide)
 scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
 configs/*.json              # example experiments: progressions, counting, play strategies
 scripts/rl_vs_basic.py      # train a tabular agent and compare it with basic strategy
 scripts/derive_charts.py    # derives the game-mode and surrender charts from the rules
+scripts/compute_indices.py  # recompute the index plays
 scripts/benchmark.py        # rounds per second for a few typical setups
 .github/workflows/          # tests + ruff on PRs and main; Pages build and deploy
 tests/                      # engine, strategy, simulation, RL env and README-example tests
@@ -711,6 +806,9 @@ and strategies never touch files or the UI.
 
 - Exact side bet edges with six decks: 21+3 at 9:1 −3.24%, Perfect Pairs at 25-12-6 −6.11%.
 - Dealer bust rates match an exact infinite-deck calculation (`python -m blackjack_sim dealer`).
+- The calculator in `optimal.py` reproduces the 6-deck chart cell for cell and puts that
+  game at −0.41%. The engine's simulated results agree with its exact edges, no-hole-card
+  and Charlie games included.
 
 **Changes from the original prototype.** Fixed in the old `blackjack.py`:
 
@@ -781,8 +879,11 @@ trained policy as a `PlayStrategy` inside the experiment suite.
 simulation (rounds, sessions, bankroll, stop loss, win target), then hit **Run** to see
 your profit, your return per dollar bet, and how the bankroll moves over a session,
 next to basic strategy with a flat bet on the same cards. A verdict card charts your
-return per $1 with a 95% range against the baseline and says whether the difference is
-real or too close to call (and roughly how many sessions would settle it).
+return per $1 with a 95% range against the baseline, and the gap between the two. Its
+range comes from comparing the two session by session (§9), and it decides whether the
+difference is real or too close to call (and roughly how many sessions would settle it).
+**Seat the comparison player at your table** puts basic strategy in the next seat, and
+the hand log then shows its cards beside yours.
 
 Your work stays in your browser: **Save as…** keeps the code and settings under a name,
 **Copy share link** packs them into the URL (nothing is uploaded), **Download .py** /

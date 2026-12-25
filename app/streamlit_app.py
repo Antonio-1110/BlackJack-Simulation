@@ -16,8 +16,11 @@ import pandas as pd
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+for folder in (ROOT, ROOT / "app"):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+from label_layout import LEADER_FROM, place_labels  # noqa: E402
 
 from blackjack_sim.engine import Rules  # noqa: E402
 from blackjack_sim.engine.rules import DOUBLE_OPTIONS, SURRENDER_OPTIONS  # noqa: E402
@@ -27,6 +30,7 @@ from blackjack_sim.simulation import (  # noqa: E402
     SessionSettings,
     run_experiment,
 )
+from blackjack_sim.simulation.config import MAX_SEATS  # noqa: E402
 from blackjack_sim.simulation.export import percentile_frame, sessions_frame  # noqa: E402
 from blackjack_sim.strategies import BET_STRATEGIES, PLAY_STRATEGIES, default_params  # noqa: E402
 
@@ -174,6 +178,11 @@ def session_sidebar(data: dict) -> dict:
     s["other_players"] = int(st.number_input("Other players at the table", 0, 6, int(s["other_players"]),
                                              key=_key("others"),
                                              help="Flat-betting basic-strategy players that use up cards."))
+    s["shared_table"] = st.checkbox(
+        "Seat all profiles at the same table", bool(s["shared_table"]), key=_key("shared"),
+        help="On: the profiles share one shoe, face the same dealer hands and see each other's cards "
+             f"(up to {MAX_SEATS} seats with the other players). "
+             "Off: each plays alone on the same shuffles, which measures differences more precisely.")
     s["seed"] = int(st.number_input("Random seed", 0, value=int(s["seed"]), key=_key("seed")))
     return s
 
@@ -245,13 +254,53 @@ def final_distribution_chart(result) -> alt.Chart:
     ).resolve_scale(y="independent")
 
 
+def edge_chart(summary: pd.DataFrame) -> alt.Chart:
+    names = list(summary.index)
+    df = summary.reset_index()
+    base = alt.Chart(df).encode(
+        y=alt.Y("candidate:N", title=None, sort=names, axis=alt.Axis(labelLimit=220)),
+        color=alt.Color("candidate:N", scale=_color_scale(names), legend=None),
+        tooltip=["candidate", alt.Tooltip("edge_pct:Q", format="+.2f", title="Edge %"),
+                 alt.Tooltip("edge_ci_low_pct:Q", format="+.2f", title="95% low"),
+                 alt.Tooltip("edge_ci_high_pct:Q", format="+.2f", title="95% high")],
+    )
+    bars = base.mark_rule(strokeWidth=4, opacity=0.4).encode(
+        x=alt.X("edge_ci_low_pct:Q", title="Player edge, % of money bet"), x2="edge_ci_high_pct:Q")
+    dots = base.mark_circle(size=140, opacity=1).encode(x="edge_pct:Q")
+    zero = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#898781", strokeDash=[4, 3]).encode(x="x:Q")
+    return (zero + bars + dots).properties(height=60 + 44 * len(names))
+
+
+def _padded(values, pad: float, include_zero: bool = False) -> tuple[float, float]:
+    lo, hi = min(values), max(values)
+    if include_zero:
+        lo, hi = min(lo, 0.0), max(hi, 0.0)
+    span = (hi - lo) or abs(hi) or 1.0
+    return lo - pad * span, hi + pad * span
+
+
 def risk_return_chart(summary: pd.DataFrame) -> alt.Chart:
     names = list(summary.index)
     df = summary.reset_index()
-    color = alt.Color("candidate:N", scale=_color_scale(names), legend=alt.Legend(title=None, orient="top"))
+    # Fixed axis ranges, so label positions can be worked out in pixels.
+    plot_w, plot_h = 520, 290  # the smallest plot area expected
+    x_lo, x_hi = _padded(df["std_net"], 0.08)
+    y_lo, y_hi = _padded(df["mean_net"], 0.08, include_zero=True)
+    x_scale = alt.Scale(domain=[x_lo, x_hi], nice=False, zero=False)
+    y_scale = alt.Scale(domain=[y_lo, y_hi], nice=False, zero=False)
+    per_px = (y_hi - y_lo) / plot_h
+    spots = place_labels(
+        [(x - x_lo) / (x_hi - x_lo) * plot_w for x in df["std_net"]],
+        [(y_hi - y) / per_px for y in df["mean_net"]],
+        names, plot_w, plot_h,
+    )
+    df["label_y"] = [y - s.offset * per_px for y, s in zip(df["mean_net"], spots)]
+    df["side"] = [s.side for s in spots]
+    df["moved"] = [abs(s.offset) > LEADER_FROM for s in spots]
+    color = alt.Color("candidate:N", scale=_color_scale(names), legend=None)  # every point is labelled
     base = alt.Chart(df).encode(
-        x=alt.X("std_net:Q", title="Risk: std dev of session profit"),
-        y=alt.Y("mean_net:Q", title="Return: mean session profit"),
+        x=alt.X("std_net:Q", title="Risk: std dev of session profit", scale=x_scale),
+        y=alt.Y("mean_net:Q", title="Return: mean session profit", scale=y_scale),
     )
     pts = base.mark_circle(size=140, stroke="white", strokeWidth=2, opacity=1).encode(
         color=color,
@@ -260,9 +309,16 @@ def risk_return_chart(summary: pd.DataFrame) -> alt.Chart:
                  alt.Tooltip("edge_pct:Q", format=".2f", title="Edge %"),
                  alt.Tooltip("prob_profit:Q", format=".0%", title="P(profit)")],
     )
-    labels = base.mark_text(align="left", dx=10, dy=-6).encode(text="candidate")
+    # Lines tie a label that had to move back to its point.
+    layers = [base.transform_filter("datum.moved").mark_rule(color="#898781", opacity=0.6).encode(y2="label_y:Q")]
+    for side, align, dx in (("right", "left", 11), ("left", "right", -11)):
+        layers.append(
+            base.transform_filter(alt.datum.side == side)
+            .mark_text(align=align, baseline="middle", dx=dx)
+            .encode(y=alt.Y("label_y:Q", scale=y_scale), text="candidate")
+        )
     zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#898781", strokeDash=[4, 3]).encode(y="y:Q")
-    return (zero + pts + labels).properties(height=380)
+    return alt.layer(zero, *layers, pts).properties(height=380)
 
 
 def sample_paths_chart(cand, rounds: int, n: int, color: str) -> alt.Chart:
@@ -288,8 +344,8 @@ def main() -> None:
     st.title("Blackjack strategy lab")
     st.caption(
         "Pick table rules, then compare player profiles (a play strategy plus a bet-sizing strategy) "
-        "over many simulated sessions. Every profile plays the same shuffled shoes, so the "
-        "differences you see come from the strategies, not luck of the draw."
+        "over many simulated sessions. Every profile plays the same shuffled shoes, alone or all at "
+        "one table, so most of the card luck cancels out when you compare them."
     )
 
     # ---- sidebar: presets, rules, session
@@ -412,7 +468,8 @@ def show_results(result) -> None:
     st.subheader("Results")
     st.caption(
         f"{len(names)} profile(s) × {cfg.session.sessions:,} sessions × up to {cfg.session.rounds:,} rounds, "
-        f"simulated in {result.elapsed:.1f}s."
+        + ("all at the same table, " if cfg.session.shared_table else "")
+        + f"simulated in {result.elapsed:.1f}s."
     )
 
     # Headline tiles: the edge is the one number bet sizing can't change without information.
@@ -427,7 +484,7 @@ def show_results(result) -> None:
             help="Mean profit per session. Edge = total profit / total initial bets, with a 95% interval.",
         )
 
-    views = ["Summary", "Bankroll over time", "Profit distribution", "Risk vs return", "Hand log", "Export"]
+    views = ["Summary", "Bankroll over time", "Profit distribution", "Edge", "Risk vs return", "Hand log", "Export"]
     view = st.segmented_control("View", views, default="Summary", key="view", label_visibility="collapsed")
     view = view or "Summary"
     if view == "Summary":
@@ -457,6 +514,10 @@ def show_results(result) -> None:
     elif view == "Profit distribution":
         st.altair_chart(final_distribution_chart(result), width="stretch")
         st.caption("Distribution of session profit (outer 1% trimmed). The dashed line marks break-even.")
+    elif view == "Edge":
+        st.altair_chart(edge_chart(summary), width="stretch")
+        st.caption("Return per unit bet for each profile. Dots are the estimate, bars the 95% range; the dashed "
+                   "line is break-even. More sessions make the bars shorter.")
     elif view == "Risk vs return":
         st.altair_chart(risk_return_chart(summary), width="stretch")
         st.caption("Up and to the left is better. Bet systems without information mostly move right "

@@ -7,6 +7,7 @@
   <meta name="description" content="Write a blackjack strategy in Python, set the table rules, and simulate it in your browser.">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/codemirror@5.65.20/lib/codemirror.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.20/lib/codemirror.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/codemirror@5.65.20/mode/python/python.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
@@ -40,11 +41,15 @@
       </div>
       <p class="hint">Define a class that extends <code>PlayStrategy</code> or <code>BasicStrategy</code> (how you play a hand)
         and/or <code>BetStrategy</code> (how much you bet). Leave one out and it falls back to basic strategy or a flat
-        table-minimum bet. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd> on a Mac) to run. See the <a href="https://github.com/Antonio-1110/BlackJack-Simulation#2-designing-a-play-strategy" target="_blank" rel="noopener">strategy guide</a>.</p>
+        table-minimum bet. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd> on a Mac) to run,
+        or <kbd>Esc</kbd> then <kbd>Tab</kbd> to leave the editor. See the <a href="https://github.com/Antonio-1110/BlackJack-Simulation#2-designing-a-play-strategy" target="_blank" rel="noopener">strategy guide</a>.</p>
     </section>
 
     <section class="panel settings-panel" aria-labelledby="settings-h">
-      <h2 id="settings-h" class="visually-hidden">Settings</h2>
+      <div class="panel-head">
+        <h2 id="settings-h">Settings</h2>
+        <button type="button" id="reset-settings" class="link">Reset settings</button>
+      </div>
       <form id="settings" novalidate>
         <fieldset>
           <legend>Table</legend>
@@ -52,6 +57,8 @@
             <label for="players">Players at the table <output id="players-out"></output></label>
             <input type="range" id="players" min="1" max="7" value="1">
             <small>You plus other players using basic strategy. More players use up the shoe faster.</small>
+            <div class="check"><label><input type="checkbox" id="shared_table"> Seat the comparison player at your table</label></div>
+            <small id="shared-hint">You share one shoe and one dealer, as in a casino. Turn it off for the most precise comparison.</small>
           </div>
           <div class="field">
             <label for="num_decks">Decks in the shoe <output id="num_decks-out"></output></label>
@@ -117,34 +124,37 @@
             <div class="field"><label for="stop_loss">Stop after losing</label><input type="number" id="stop_loss" min="0" value="0" placeholder="0 = off"></div>
             <div class="field"><label for="win_target">Stop after winning</label><input type="number" id="win_target" min="0" value="0" placeholder="0 = off"></div>
           </div>
-          <small>Each session is one sitting with a fresh bankroll. More sessions give steadier averages.</small>
+          <small class="group-note">Each session is one sitting with a fresh bankroll. More sessions give steadier averages.</small>
           <div class="field check"><label><input type="checkbox" id="compare" checked> Compare with basic strategy and a flat bet</label></div>
         </fieldset>
 
-        <div class="run-row">
-          <button type="submit" id="run" class="primary" disabled>Hit Run</button>
-          <button type="button" id="reset-settings" class="link">Reset settings</button>
-          <button type="button" id="stop" hidden>Stop</button>
+        <div class="run-bar">
+          <div class="run-row">
+            <button type="submit" id="run" class="primary" disabled>Loading Python…</button>
+            <button type="button" id="stop" hidden>Stop</button>
+          </div>
+          <div class="progress" id="progress" hidden><div class="bar" id="progress-bar"></div></div>
+          <p class="progress-text" id="progress-text" aria-live="polite"></p>
         </div>
-        <div class="progress" id="progress" hidden><div class="bar" id="progress-bar"></div></div>
-        <p class="progress-text" id="progress-text" aria-live="polite"></p>
       </form>
     </section>
 
     <section class="results" id="results" aria-labelledby="results-h" hidden>
       <h2 id="results-h">Results</h2>
+      <p class="stale" id="stale" role="status" hidden>You've changed your code or settings since this run. Hit Run to update the results.</p>
       <pre class="error" id="error" hidden></pre>
       <div id="result-body">
         <p class="used" id="used"></p>
-        <div class="tiles" id="tiles"></div>
-
         <div class="panel chart-card" id="edge-card" hidden>
           <h3>Your edge against basic strategy</h3>
           <p class="verdict" id="verdict"></p>
           <div class="forest" id="forest" role="img" aria-label="Return per $1 bet with 95% ranges"></div>
-          <p class="chart-sub">Dots are the return per $1 bet; bars are the 95% range. When the bars overlap a lot, the run can't tell the two apart yet.</p>
+          <p class="chart-sub" id="edge-note"></p>
         </div>
 
+        <div class="tiles" id="tiles"></div>
+
+        <div class="charts">
         <div class="panel chart-card">
           <div class="panel-head">
             <h3>Bankroll over the session</h3>
@@ -157,7 +167,8 @@
         <div class="panel chart-card">
           <h3>Profit at the end of each session</h3>
           <p class="chart-sub">How your sessions ended, grouped into ranges.</p>
-          <div class="chart-box short"><canvas id="profit-chart" aria-label="Distribution of session profit" role="img"></canvas></div>
+          <div class="chart-box"><canvas id="profit-chart" aria-label="Distribution of session profit" role="img"></canvas></div>
+        </div>
         </div>
 
         <details class="panel">

@@ -424,7 +424,7 @@ def test_plain_play_strategies_work_in_every_mode():
     """The extra questions default to 'no', so old strategies keep working."""
     for mode in GAME_MODES:
         for key in PLAY_STRATEGIES:
-            if key.startswith("__"):
+            if key.startswith("__") or key == "optimal":  # it refuses rules it doesn't model
                 continue
             rules = game_rules(mode, double_rescue=True)
             table = Table(rules, 2, random.Random(3))

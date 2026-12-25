@@ -80,6 +80,12 @@ class Configurable:
 
 
 class PlayStrategy(Configurable, ABC):
+    ignores_bet: ClassVar[bool] = False
+    """Set to True if every choice depends only on the cards, the count and the
+    rules: not on ``d.hand.bet``, ``self.rng`` or anything remembered between
+    decisions. Experiments can then replay one simulated card sequence under
+    many bet strategies. Subclasses have to declare it again."""
+
     def __call__(self, decision: Decision) -> Action:
         if decision.kind != "play":
             return self._answer(decision)
