@@ -5,12 +5,15 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..engine import HI_LO, Rules, Table, format_cards, play_round
 from ..strategies import BetContext, create_bet, create_play
 from ..strategies.play.basic import BasicStrategy
 from .config import Candidate, SessionSettings
+
+if TYPE_CHECKING:
+    from .replay import Tape
 
 _EPS = 1e-9
 
@@ -73,10 +76,19 @@ def run_session(
     candidate: Candidate,
     session_index: int = 0,
     record_log: bool = False,
+    tape: Tape | None = None,
 ) -> SessionResult:
+    """Play one session.
+
+    ``tape`` (see :mod:`.replay`) supplies already simulated rounds of this same
+    session. It makes the run faster and never changes the result. A session
+    that records its hand log is always played live.
+    """
     shoe_rng, player_rng = session_rngs(settings.seed, session_index)
     others = settings.other_players
-    table = Table(rules, 1 + others, shoe_rng)
+    if record_log:
+        tape = None
+    table = Table(rules, 1 + others, shoe_rng) if tape is None else None
     play = create_play(candidate.play, player_rng)
     bet_strategy = create_bet(candidate.bet, player_rng)
     filler = BasicStrategy()
@@ -91,8 +103,13 @@ def run_session(
         if bankroll < rules.table_min - _EPS:
             res.ruined = True
             break
-        shuffled = table.prepare_round()
-        ctx = BetContext(r, bankroll, start, rules, table.shoe_view)
+        if tape is None:
+            shuffled = table.prepare_round()
+            shoe_view = table.shoe_view
+        else:
+            recorded = tape.round(r)
+            shuffled, shoe_view = recorded.shuffled, recorded.shoe_view
+        ctx = BetContext(r, bankroll, start, rules, shoe_view)
         wanted = bet_strategy.bet(ctx)
         if wanted > 0:
             stake = min(max(wanted, rules.table_min), rules.table_max, bankroll)
@@ -100,9 +117,14 @@ def run_session(
             stake = 0.0
         tc = HI_LO.true_count(table.shoe) if record_log else 0.0
 
-        result = play_round(table, [stake] + other_bets, policies, [bankroll] + other_funds)
+        if tape is not None and (stake <= 0 or bankroll < stake * recorded.need):
+            table, tape = tape.resume(r), None  # the cards may differ from here on
+        if tape is None:
+            result = play_round(table, [stake] + other_bets, policies, [bankroll] + other_funds)
+            seat = result.seats[0]
+        else:
+            seat = recorded.seat(stake)
         res.shuffles += shuffled
-        seat = result.seats[0]
         if seat is not None:
             bankroll += seat.net
             res.hands += 1

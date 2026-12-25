@@ -20,7 +20,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from blackjack_sim.engine import Rules  # noqa: E402
-from blackjack_sim.simulation import Candidate, SessionSettings, run_session  # noqa: E402
+from blackjack_sim.simulation import (  # noqa: E402
+    Candidate,
+    ExperimentConfig,
+    SessionSettings,
+    run_experiment,
+    run_session,
+)
 
 CASES = {
     "basic_flat": Candidate("basic", play={"type": "basic"}, bet={"type": "flat"}),
@@ -57,6 +63,19 @@ def _run_case(name: str, cand: Candidate, rounds: int, sessions: int) -> dict:
             "rounds_per_sec": round(played / dt), "checksum": digest.hexdigest()[:16]}
 
 
+def bench_shared_cards(rounds: int) -> dict:
+    """The progressions example (one play strategy, many bet strategies), with
+    every candidate simulated on its own and with the cards shared."""
+    cfg = ExperimentConfig.load(Path(__file__).resolve().parents[1] / "configs/progressions.json")
+    cfg.session.sessions = max(1, rounds // cfg.session.rounds)
+    alone, shared = (
+        run_experiment(cfg, workers=1, share_cards=s, log_first_session=False) for s in (False, True)
+    )
+    same = all(a.sessions == b.sessions for a, b in zip(alone.candidates, shared.candidates))
+    return {"case": "shared_cards", "candidates": len(cfg.candidates), "seconds_alone": round(alone.elapsed, 3),
+            "seconds_shared": round(shared.elapsed, 3), "identical": same}
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rounds", type=int, default=100_000, help="rounds per case")
@@ -72,6 +91,11 @@ def main(argv: list[str] | None = None) -> None:
         out.append(r)
         print(f"{r['case']:<24} {r['rounds_per_sec']:>9,} rounds/s  "
               f"({r['rounds']:,} rounds in {r['seconds']}s)  checksum {r['checksum']}")
+    if not args.case:
+        r = bench_shared_cards(args.rounds // 2)
+        out.append(r)
+        print(f"{r['candidates']} progressions: {r['seconds_alone']}s one by one, {r['seconds_shared']}s sharing "
+              f"cards ({r['seconds_alone'] / r['seconds_shared']:.1f}x), identical results: {r['identical']}")
     if args.json:
         Path(args.json).write_text(json.dumps(out, indent=2) + "\n")
 

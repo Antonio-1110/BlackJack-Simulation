@@ -236,6 +236,7 @@ def chart_for(num_decks: int) -> Chart:
 @register_play
 class BasicStrategy(PlayStrategy):
     key = "basic"
+    ignores_bet = True
     label = "Basic strategy"
     description = (
         "Basic strategy for the table's deck count (single deck, double deck or 4-8 decks), "
