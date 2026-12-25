@@ -42,8 +42,11 @@
       "Shift-Tab": (cm) => cm.indentSelection("subtract"),
       "Ctrl-Enter": () => startRun(),
       "Cmd-Enter": () => startRun(),
+      // Tab indents, so keyboard users need another way out of the editor.
+      Esc: (cm) => cm.getInputField().blur(),
     },
   });
+  editor.getInputField().setAttribute("aria-label", "Strategy code");
   // The code as it was last loaded from an example, a saved strategy, a file
   // or a link. Replacing code that still matches it needs no confirmation.
   let loadedCode = storedCode ? null : examples[0].code;
@@ -52,6 +55,7 @@
   editor.on("change", () => {
     store.set(CODE_KEY, editor.getValue());
     clearErrorLine();
+    refreshStale();
   });
 
   function fillPicker(selected) {
@@ -317,8 +321,11 @@
   applySettings(readJSON(SETTINGS_KEY, null));
   $("settings").addEventListener("input", saveSettings);
   $("settings").addEventListener("change", saveSettings);
+  $("settings").addEventListener("input", () => refreshStale());
+  $("settings").addEventListener("change", () => refreshStale());
   $("reset-settings").addEventListener("click", () => {
     applySettings(DEFAULT_SETTINGS);
+    refreshStale();
     $("progress-text").textContent = "Settings are back to the defaults.";
   });
 
@@ -334,6 +341,7 @@
     const el = $("engine-status");
     el.textContent = text;
     el.dataset.state = state;
+    $("run").textContent = state === "loading" ? "Loading Python…" : "Hit Run";
   }
 
   function startWorker() {
@@ -343,7 +351,7 @@
     worker.onmessage = (e) => handle(e.data);
     worker.onerror = (e) => {
       setEngine("Python failed to load", "error");
-      showError(`The Python engine failed to start: ${e.message || "unknown error"}`);
+      showError(`The Python engine failed to start. Check your connection, then reload the page.\n\n${e.message || "unknown error"}`);
     };
   }
 
@@ -355,7 +363,7 @@
       $("run").disabled = running;
     } else if (msg.type === "boot-error") {
       setEngine("Python failed to load", "error");
-      showError(`The Python engine failed to start:\n${msg.error}`);
+      showError(`The Python engine failed to start. Check your connection, then reload the page.\n\n${msg.error}`);
     } else if (msg.type === "progress") {
       const pct = (100 * msg.done) / msg.total;
       $("progress-bar").style.width = `${pct}%`;
@@ -408,10 +416,20 @@
   let lastRun = null;
   let errorLine = null;
 
+  // Says so when the results on screen no longer match the editor or the form.
+  function refreshStale() {
+    const stale = lastResult && lastRun && !running
+      && (lastRun.code !== editor.getValue() || JSON.stringify(lastRun.settings) !== JSON.stringify(readSettings()));
+    $("stale").hidden = !stale || $("result-body").hidden;
+  }
+
+  const scrollStyle = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
   function showError(text) {
     $("results").hidden = false;
     $("error").hidden = false;
     $("result-body").hidden = true;
+    $("stale").hidden = true;
     // Tracebacks and syntax errors name the line as: File "<your code>", line 12
     const lines = [...text.matchAll(/"<your code>", line (\d+)/g)];
     const line = lines.length ? Number(lines[lines.length - 1][1]) : null;
@@ -421,7 +439,7 @@
       errorLine = editor.addLineClass(line - 1, "wrap", "cm-error-line");
       editor.setCursor(line - 1, 0);
     }
-    $("error").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("error").scrollIntoView({ behavior: scrollStyle(), block: "nearest" });
   }
 
   function clearErrorLine() {
@@ -431,7 +449,8 @@
 
   const money = (v, sign = false) => {
     if (v == null || Number.isNaN(v)) return "–";
-    const s = Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: Math.abs(v) < 100 ? 2 : 0 });
+    const cents = Math.abs(v) < 100 && !Number.isInteger(v) ? 2 : 0;
+    const s = Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: cents, maximumFractionDigits: cents });
     if (v < 0) return `−$${s}`;
     return `${sign && v > 0 ? "+" : ""}$${s}`;
   };
@@ -461,7 +480,11 @@
     renderProfit(result);
     renderStats(result);
     renderLog(result.log);
-    $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    // The plot is one image to a screen reader, so its label carries the values.
+    $("forest").setAttribute("aria-label", "Return per $1 bet with 95% ranges. "
+      + [...$("forest").querySelectorAll(".f-row")].map((r) => `${r.querySelector(".f-name").textContent}: ${r.querySelector(".f-val").textContent}`).join(". "));
+    refreshStale();
+    $("results").scrollIntoView({ behavior: scrollStyle(), block: "start" });
   }
 
   function renderTiles(s, b) {
@@ -472,20 +495,25 @@
       { label: "Return per $1 bet", value: signedPct(s.edge_pct), note: ci ? `95% range${ci}` : "", base: b && signedPct(b.edge_pct) },
       { label: "Sessions that ended ahead", value: pct(s.prob_profit, 0), base: b && pct(b.prob_profit, 0) },
       { label: "Sessions that went broke", value: pct(s.prob_ruin, 0), base: b && pct(b.prob_ruin, 0) },
-      { label: "Average ending bankroll", value: money(s.mean_final), note: `started with ${money(s.start)}`, base: b && money(b.mean_final) },
-      { label: "Hands per session", value: round1(s.avg_hands), note: `average bet ${money(s.avg_bet)}`, base: b && round1(b.avg_hands) },
+      { label: "Average ending bankroll", value: money(s.mean_final), note: `Started with ${money(s.start)}`, base: b && money(b.mean_final) },
+      { label: "Hands per session", value: round1(s.avg_hands), note: `Average bet ${money(s.avg_bet)}`, base: b && round1(b.avg_hands) },
     ];
     $("tiles").innerHTML = "";
     for (const t of tiles) {
       const el = document.createElement("div");
       el.className = "tile";
-      el.innerHTML = `<div class="tile-label"></div><div class="tile-value"></div><div class="tile-note"></div>`;
+      el.innerHTML = `<div class="tile-label"></div><div class="tile-value"></div>`;
       el.querySelector(".tile-label").textContent = t.label;
       const v = el.querySelector(".tile-value");
       v.textContent = t.value;
       if (t.tone) v.dataset.tone = t.tone;
-      const notes = [t.note, t.base ? `baseline ${t.base}` : ""].filter(Boolean);
-      el.querySelector(".tile-note").textContent = notes.join(" · ");
+      for (const [cls, text] of [["tile-base", t.base && `Basic strategy ${t.base}`], ["tile-note", t.note]]) {
+        if (!text) continue;
+        const line = document.createElement("div");
+        line.className = cls;
+        line.textContent = text;
+        el.appendChild(line);
+      }
       $("tiles").appendChild(el);
     }
   }
@@ -596,7 +624,10 @@
       animation: false,
       interaction: { mode: "index", intersect: false },
       plugins: {
-        legend: { position: "top", align: "start", labels: { color: t.text, boxWidth: 14, boxHeight: 8, usePointStyle: false } },
+        legend: { position: "top", align: "start", labels: { color: t.text, boxHeight: 8, usePointStyle: true, pointStyleWidth: 24,
+          // Point-style legends drop the dash, which is what marks the baseline.
+          generateLabels: (chart) => Chart.defaults.plugins.legend.labels.generateLabels(chart)
+            .map((item) => ({ ...item, lineDash: chart.data.datasets[item.datasetIndex].borderDash })) } },
         tooltip: { backgroundColor: t.surface, titleColor: t.text, bodyColor: t.text, borderColor: t.grid, borderWidth: 1 },
       },
     };
@@ -607,17 +638,17 @@
     const [yours, base] = result.candidates;
     const rounds = yours.bands.round;
     const pts = (arr) => arr.map((y, i) => ({ x: rounds[i], y }));
-    const line = { pointRadius: 0, pointHoverRadius: 0, borderWidth: 0 };
+    const line = { pointRadius: 0, pointHoverRadius: 0, borderWidth: 0, pointStyle: "rect" };
     const datasets = [
       { label: "Middle 90% of sessions", data: pts(yours.bands.p95), fill: "+1", backgroundColor: t.band90, ...line, role: "p95" },
       { label: "p05", data: pts(yours.bands.p05), fill: false, ...line, role: "p05" },
       { label: "Middle 50% of sessions", data: pts(yours.bands.p75), fill: "+1", backgroundColor: t.band50, ...line, role: "p75" },
       { label: "p25", data: pts(yours.bands.p25), fill: false, ...line, role: "p25" },
-      { label: "Your median session", data: pts(yours.bands.p50), borderColor: t.series, backgroundColor: t.series, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, role: "median" },
+      { label: "Your median session", data: pts(yours.bands.p50), borderColor: t.series, backgroundColor: t.series, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, pointStyle: "line", role: "median" },
     ];
     if (base) {
       datasets.push({ label: "Baseline median (basic, flat bet)", data: pts(base.bands.p50), borderColor: t.baseline, backgroundColor: t.baseline,
-        borderWidth: 2, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, role: "baseline" });
+        borderWidth: 2, borderDash: [6, 4], pointRadius: 0, pointHoverRadius: 4, pointStyle: "line", role: "baseline" });
     }
     if ($("show-samples").checked) {
       yours.samples.forEach((s, i) => datasets.push({ label: `Session ${i + 1}`, data: pts(s), borderColor: t.sample, borderWidth: 1,
@@ -665,6 +696,7 @@
     if (cands[1]) datasets.push({ label: "Baseline (basic, flat bet)", data: count(cands[1].nets), backgroundColor: t.baseline, borderRadius: 3, borderSkipped: "bottom" });
     const opts = baseOptions(t);
     opts.plugins.legend.display = datasets.length > 1;
+    opts.plugins.legend.labels.pointStyle = "rect";
     opts.plugins.tooltip.callbacks = {
       title: (items) => `Profit ${money(labels[items[0].dataIndex], true)} to ${money(labels[items[0].dataIndex] + width, true)}`,
       label: (item) => `${item.dataset.label}: ${item.parsed.y.toFixed(1)}% of sessions`,

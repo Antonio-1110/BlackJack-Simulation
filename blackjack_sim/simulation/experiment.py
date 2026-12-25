@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .config import Candidate, ExperimentConfig
-from .session import SessionResult, run_session
+from .replay import Tape, share_groups
+from .risk import session_risk
+from .session import SessionResult, run_session, session_rngs
 from .shared_table import run_shared_session
 from .stats import interval_stats, paired_edge_difference
 
@@ -112,6 +114,13 @@ SUMMARY_COLUMNS: dict[str, str] = {
     "prob_ruin_ci_low": "P(ruin) 95% CI low",
     "prob_ruin_ci_high": "P(ruin) 95% CI high",
     "sessions_for_0_1pct": "Sessions for edge std error 0.1%",
+    "di": "Desirability index",
+    "di_ci_low": "Desirability index 95% CI low",
+    "di_ci_high": "Desirability index 95% CI high",
+    "score": "SCORE",
+    "n0": "N0 (rounds)",
+    "ror_analytic": "Analytic risk of ruin, this many rounds",
+    "ror_forever": "Analytic risk of ruin, playing forever",
 }
 
 
@@ -154,29 +163,35 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
         "sd_per_hand": float(math.sqrt(max(var_hand, 0.0))),
         "avg_max_drawdown": float(dd.mean()),
         "worst_max_drawdown": float(dd.max()),
-        **{k: (float("nan") if v is None else float(v)) for k, v in interval_stats(sessions).items()},
+        **{
+            k: (float("nan") if v is None else float(v))
+            for k, v in {**interval_stats(sessions), **session_risk(sessions)}.items()
+        },
     }
 
 
 # ------------------------------------------------------------------- running
 def _run_chunk(
-    config_data: dict[str, Any], cand_index: int | None, start: int, stop: int, log_first: bool
-) -> dict[int, list[SessionResult]]:
-    """Sessions ``start`` to ``stop`` by candidate index: one candidate's, or
-    everybody's at a shared table when ``cand_index`` is None."""
+    config_data: dict[str, Any], group: list[int], start: int, stop: int, log_first: bool
+) -> tuple[int, dict[int, list[SessionResult]]]:
+    """Sessions ``start`` to ``stop`` of every candidate in ``group``: everybody
+    at a shared table, otherwise candidates that all play the same cards
+    (:func:`.replay.share_groups`)."""
     cfg = ExperimentConfig.from_dict(config_data)
-    if cand_index is None:
-        tables = [
-            run_shared_session(cfg.rules, cfg.session, cfg.candidates, i, record_log=log_first and i == 0)
-            for i in range(start, stop)
-        ]
-        return {ci: list(seat) for ci, seat in enumerate(zip(*tables))}
-    cand = cfg.candidates[cand_index]
-    out = [
-        run_session(cfg.rules, cfg.session, cand, i, record_log=log_first and i == 0)
-        for i in range(start, stop)
-    ]
-    return {cand_index: out}
+    cands = [cfg.candidates[ci] for ci in group]
+    out: dict[int, list[SessionResult]] = {ci: [] for ci in group}
+    for i in range(start, stop):
+        log = log_first and i == 0
+        if cfg.session.shared_table:
+            for ci, seat in zip(group, run_shared_session(cfg.rules, cfg.session, cands, i, record_log=log)):
+                out[ci].append(seat)
+            continue
+        tape = None
+        if len(group) > 1 and not log:
+            tape = Tape(cfg.rules, cfg.session, cands[0], session_rngs(cfg.session.seed, i)[0])
+        for ci, cand in zip(group, cands):
+            out[ci].append(run_session(cfg.rules, cfg.session, cand, i, record_log=log, tape=tape))
+    return start, out
 
 
 def run_experiment(
@@ -185,6 +200,7 @@ def run_experiment(
     progress: ProgressFn | None = None,
     log_first_session: bool = True,
     chunk_size: int | None = None,
+    share_cards: bool = True,
 ) -> ExperimentResult:
     """Run every candidate for ``config.session.sessions`` sessions.
 
@@ -192,6 +208,10 @@ def run_experiment(
     ``progress(done, total)`` is called as sessions complete.
     Session ``i`` of every candidate uses the same shoe seed, or is the same
     table with ``config.session.shared_table``.
+    ``share_cards``: simulate candidates with the same play strategy once and
+    replay the cards under each bet strategy (:mod:`.replay`). Much faster, with
+    identical results; turn it off only to check that. A shared table never
+    replays, since there the players' decisions change each other's cards.
     """
     config.validate()
     t0 = time.perf_counter()
@@ -199,12 +219,18 @@ def run_experiment(
     n_cand = len(config.candidates)
     total = n_sessions * n_cand
     workers = (os.cpu_count() or 1) if workers is None else max(1, workers)
+    if config.session.shared_table:
+        groups = [list(range(n_cand))]
+    elif share_cards:
+        groups = share_groups(config.candidates)
+    else:
+        groups = [[ci] for ci in range(n_cand)]
     if chunk_size is None:
-        chunk_size = max(1, min(50, math.ceil(total / (workers * 8))))
+        chunk_size = max(1, min(50, math.ceil(n_sessions * len(groups) / (workers * 8))))
 
     jobs = [
-        (ci, s, min(s + chunk_size, n_sessions))
-        for ci in ([None] if config.session.shared_table else range(n_cand))
+        (group, s, min(s + chunk_size, n_sessions))
+        for group in groups
         for s in range(0, n_sessions, chunk_size)
     ]
     collected: dict[int, dict[int, list[SessionResult]]] = {ci: {} for ci in range(n_cand)}
@@ -220,13 +246,13 @@ def run_experiment(
             progress(done, total)
 
     if workers == 1:
-        for ci, a, b in jobs:
-            collect(a, _run_chunk(data, ci, a, b, log_first_session))
+        for group, a, b in jobs:
+            collect(*_run_chunk(data, group, a, b, log_first_session))
     else:
         with ProcessPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(_run_chunk, data, ci, a, b, log_first_session) for ci, a, b in jobs]
-            for (_, a, _), fut in zip(jobs, futures):
-                collect(a, fut.result())
+            futures = [pool.submit(_run_chunk, data, group, a, b, log_first_session) for group, a, b in jobs]
+            for fut in futures:
+                collect(*fut.result())
 
     results = []
     for ci, cand in enumerate(config.candidates):
