@@ -233,14 +233,23 @@
 
   // ---------------------------------------------------------- settings
   const outputs = {
-    players: (v) => (v === "1" ? "just you" : `you + ${v - 1}`),
+    players: (v) => {
+      if (!sharedTable()) return v === "1" ? "just you" : `you + ${v - 1}`;
+      return v === "2" ? "you + comparison" : `you + comparison + ${v - 2}`;
+    },
     num_decks: (v) => v,
     penetration: (v) => `${Math.round(v * 100)}%`,
   };
+  // The comparison player can only join your table when there is one, and
+  // then takes one of the seats.
+  const sharedTable = () => $("compare").checked && $("shared_table").checked;
   function refreshOutputs() {
+    $("shared_table").disabled = !$("compare").checked;
+    if (sharedTable() && $("players").value === "1") $("players").value = "2";
     for (const [id, fmt] of Object.entries(outputs)) $(`${id}-out`).textContent = fmt($(id).value);
   }
   for (const id of Object.keys(outputs)) $(id).addEventListener("input", refreshOutputs);
+  for (const id of ["compare", "shared_table"]) $(id).addEventListener("change", refreshOutputs);
   refreshOutputs();
 
   const num = (id) => Number($(id).value);
@@ -274,7 +283,8 @@
         seed: num("seed"),
         stop_loss: num("stop_loss") || 0,
         win_target: num("win_target") || 0,
-        other_players: num("players") - 1,
+        other_players: num("players") - (sharedTable() ? 2 : 1),
+        shared_table: sharedTable(),
       },
       compare: checked("compare"),
     };
@@ -299,8 +309,9 @@
     if (typeof rules.dealer_hits_soft_17 === "boolean") {
       document.querySelector(`input[name=dealer_hits_soft_17][value="${rules.dealer_hits_soft_17}"]`).checked = true;
     }
-    if (Number.isFinite(session.other_players)) setField("players", session.other_players + 1);
     if (typeof s.compare === "boolean") $("compare").checked = s.compare;
+    $("shared_table").checked = session.shared_table === true; // absent in setups saved before it existed
+    if (Number.isFinite(session.other_players)) setField("players", session.other_players + (sharedTable() ? 2 : 1));
     refreshOutputs();
     saveSettings();
   }
@@ -447,6 +458,8 @@
   const signedPct = (v, digits = 2) => (v == null ? "–" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}%`);
   const round1 = (v) => (Math.round(v * 10) / 10).toLocaleString();
 
+  const sharedRun = () => Boolean(lastRun && lastRun.settings.session.shared_table);
+
   function render(result) {
     lastResult = result;
     $("results").hidden = false;
@@ -458,10 +471,11 @@
       result.play ? `play strategy ${result.play}` : "basic strategy (no play strategy in your code)",
       result.bet ? `bet strategy ${result.bet}` : "a flat table-minimum bet (no bet strategy in your code)",
     ];
-    $("used").textContent = `Ran ${yours.summary.sessions} sessions with ${used.join(" and ")}.`;
+    $("used").textContent = `Ran ${yours.summary.sessions} sessions with ${used.join(" and ")}.`
+      + (sharedRun() ? " Basic strategy with a flat bet sat at the same table." : "");
 
     renderTiles(yours.summary, base && base.summary);
-    renderEdge(yours.summary, base && base.summary);
+    renderEdge(yours.summary, base && base.summary, result.comparison);
     renderBankroll(result);
     renderProfit(result);
     renderStats(result);
@@ -506,29 +520,39 @@
 
   // ------------------------------------------------- edge vs baseline
   // Return per $1 bet with a 95% range for each strategy, and a plain verdict
-  // on whether the run can tell them apart. The ranges treat the two runs as
-  // independent; both use the same shuffles, so this errs on the cautious side.
-  function renderEdge(s, b) {
+  // on whether the run can tell them apart. The gap and its range come from
+  // comparing the two session by session (same shuffles, or the same table),
+  // which cancels most of the card luck; see stats.paired_edge_difference.
+  function renderEdge(s, b, gap) {
     const card = $("edge-card");
-    if (!b || s.edge_se_pct == null || b.edge_se_pct == null) { card.hidden = true; return; }
+    if (!b || !gap || gap.diff_se_pct == null || s.edge_se_pct == null || b.edge_se_pct == null) { card.hidden = true; return; }
     card.hidden = false;
     const rows = [
       { name: "Your strategy", edge: s.edge_pct, half: 1.96 * s.edge_se_pct, cls: "" },
       { name: "Basic strategy, flat bet", edge: b.edge_pct, half: 1.96 * b.edge_se_pct, cls: "is-base" },
+      { name: "Gap (yours minus basic)", edge: gap.diff_pct, half: (gap.diff_ci_high_pct - gap.diff_ci_low_pct) / 2, cls: "is-gap" },
     ];
-    const diff = s.edge_pct - b.edge_pct;
-    const seDiff = Math.hypot(s.edge_se_pct, b.edge_se_pct);
+    $("edge-note").textContent = "Dots are the return per $1 bet; bars are the 95% range. The verdict comes from the gap: "
+      + "if its bar stays clear of zero, the difference is very likely real, even when the first two bars overlap. "
+      + (sharedRun()
+        ? "You shared a table, so luck with the dealer's hands partly cancels out. Seat the comparison player separately for a tighter gap."
+        : "Both players get the same shuffles, so much of the card luck cancels out.");
+    const diff = gap.diff_pct;
+    const half = rows[2].half;
     const verdict = $("verdict");
     verdict.innerHTML = "";
     const strong = document.createElement("strong");
     const amount = `${Math.abs(diff).toFixed(2)}%`;
-    if (Math.abs(diff) > 1.96 * seDiff) {
+    if (Math.abs(diff) < 1e-9 && half < 1e-9) {
+      strong.textContent = "No difference at all.";
+      verdict.append(strong, " Your strategy got exactly the same return per $1 bet as basic strategy in this run.");
+    } else if (Math.abs(diff) > half) {
       strong.textContent = diff > 0 ? `Your strategy is ahead by ${amount} per $1 bet.` : `Your strategy is behind by ${amount} per $1 bet.`;
       strong.dataset.tone = diff > 0 ? "pos" : "neg";
       verdict.append(strong, " That gap is bigger than the run's noise, so it's very likely real for these rules.");
     } else {
       strong.textContent = "Too close to call.";
-      const need = s.sessions * (1.96 * seDiff / Math.max(Math.abs(diff), 1e-9)) ** 2;
+      const need = s.sessions * (half / Math.max(Math.abs(diff), 1e-9)) ** 2;
       const more = need > 10000
         ? " The gap is so small it would take more than 10,000 sessions to measure, so the two are about the same."
         : ` To tell a ${amount} gap from luck, try about ${(Math.ceil(need / 10) * 10).toLocaleString()} sessions.`;
@@ -723,12 +747,15 @@
   function renderLog(log) {
     const cols = [["round", "Round"], ["true_count", "True count"], ["bet", "Bet"], ["player", "Your cards"], ["dealer", "Dealer"],
       ["dealer_total", "Dealer total"], ["outcome", "Outcome"], ["net", "Net"], ["bankroll", "Bankroll"]];
+    if (log.some((r) => "base_player" in r)) {
+      cols.push(["base_player", "Basic strategy's cards"], ["base_outcome", "Their outcome"], ["base_net", "Their net"]);
+    }
     const rows = [cols.map((c) => c[1])];
     for (const r of log) {
       rows.push(cols.map(([k]) => {
         const v = r[k];
         if (k === "bet" || k === "bankroll") return money(v);
-        if (k === "net") return money(v, true);
+        if (k === "net" || k === "base_net") return money(v, true);
         if (k === "round" && r.shuffled) return `${v} (shuffle)`;
         return v == null ? "" : String(v);
       }));

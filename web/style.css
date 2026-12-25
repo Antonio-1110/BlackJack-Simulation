@@ -152,7 +152,7 @@ legend { font-weight: 600; font-size: 0.95rem; margin-bottom: 8px; padding: 0; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .field > label, .field > .label { font-size: 0.88rem; display: flex; justify-content: space-between; gap: 8px; }
 .field output { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.field.check label { justify-content: flex-start; align-items: center; gap: 8px; }
+.field.check label, .field .check label { justify-content: flex-start; align-items: center; gap: 8px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 input[type=number], select {
   font: inherit; font-size: 0.9rem; padding: 6px 8px; border-radius: 6px; width: 100%;
@@ -297,6 +297,9 @@ kbd {
 .forest .f-dot { position: absolute; top: 5px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--series-1); border: 2px solid var(--surface-1); }
 .forest .is-base .f-range { background: color-mix(in srgb, var(--baseline) 35%, transparent); }
 .forest .is-base .f-dot { background: var(--baseline); }
+.forest .is-gap .f-name { font-weight: 600; }
+.forest .is-gap .f-range { background: color-mix(in srgb, var(--text-primary) 35%, transparent); }
+.forest .is-gap .f-dot { background: var(--text-primary); }
 .forest .f-axis { grid-column: 2; position: relative; height: 16px; font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .forest .f-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 @media (max-width: 600px) {

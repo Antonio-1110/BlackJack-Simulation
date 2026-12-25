@@ -1,0 +1,22 @@
+{
+  "rules": {
+    "num_decks": 6,
+    "penetration": 0.75,
+    "table_min": 10,
+    "table_max": 1000
+  },
+  "session": {
+    "rounds": 1000,
+    "sessions": 500,
+    "bankroll": 1000,
+    "other_players": 1,
+    "seed": 11,
+    "shared_table": true
+  },
+  "candidates": [
+    {"name": "Basic, flat bet", "play": {"type": "basic"}, "bet": {"type": "flat", "params": {"unit": 10}}},
+    {"name": "Basic, Martingale", "play": {"type": "basic"}, "bet": {"type": "martingale", "params": {"unit": 10}}},
+    {"name": "Card counter", "play": {"type": "basic", "params": {"deviations": true}}, "bet": {"type": "count_spread", "params": {"unit": 10}}},
+    {"name": "Mimic the dealer", "play": {"type": "mimic_dealer"}, "bet": {"type": "flat", "params": {"unit": 10}}}
+  ]
+}
