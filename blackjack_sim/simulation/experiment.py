@@ -10,12 +10,13 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .analysis import side_bet_edge
 from .config import Candidate, ExperimentConfig
 from .replay import Tape, share_groups
 from .risk import session_risk
 from .session import SessionResult, run_session, session_rngs
 from .shared_table import run_shared_session
-from .stats import interval_stats, paired_edge_difference
+from .stats import interval_stats, paired_edge_difference, side_bet_stats
 
 if TYPE_CHECKING:
     import numpy as np
@@ -63,6 +64,25 @@ class ExperimentResult:
 
     def summary_rows(self) -> list[dict[str, Any]]:
         return [{"candidate": c.name, **c.summary} for c in self.candidates]
+
+    def side_bet_rows(self) -> list[dict[str, Any]]:
+        """One row per candidate and side bet: what it returned in the
+        simulation next to its exact expected return."""
+        rules = self.config.rules
+        rows = []
+        for c in self.candidates:
+            for name in dict.fromkeys(n for s in c.sessions for n in s.side_bets):
+                rounds, wagered, net = (sum(s.side_bets.get(name, (0, 0, 0))[k] for s in c.sessions) for k in range(3))
+                rows.append({
+                    "candidate": c.name,
+                    "side_bet": name,
+                    "rounds": rounds,
+                    "wagered": wagered,
+                    "net": net,
+                    "edge_pct": 100 * net / wagered,
+                    "exact_edge_pct": 100 * side_bet_edge(name, rules),
+                })
+        return rows
 
     def summary_frame(self):
         import pandas as pd
@@ -113,6 +133,9 @@ SUMMARY_COLUMNS: dict[str, str] = {
     "prob_profit_ci_high": "P(profit) 95% CI high",
     "prob_ruin_ci_low": "P(ruin) 95% CI low",
     "prob_ruin_ci_high": "P(ruin) 95% CI high",
+    "side_edge_pct": "Side bets: return per unit bet, %",
+    "side_edge_se_pct": "Side bets: std error of return, %",
+    "side_mean_net": "Side bets: mean profit per session",
     "sessions_for_0_1pct": "Sessions for edge std error 0.1%",
     "di": "Desirability index",
     "di_ci_low": "Desirability index 95% CI low",
@@ -128,16 +151,17 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
     import numpy as np
 
     net = np.array([s.net for s in sessions])
+    main_net = np.array([s.main_net for s in sessions])  # the edge leaves side bets out
     bets = np.array([s.initial_bet_total for s in sessions])
     hands = np.array([s.hands for s in sessions], dtype=float)
     dd = np.array([s.max_drawdown for s in sessions])
     n = len(sessions)
     total_bet = bets.sum()
     total_hands = hands.sum()
-    edge = net.sum() / total_bet if total_bet else 0.0
+    edge = main_net.sum() / total_bet if total_bet else 0.0
     # Ratio-estimator standard error of (sum net / sum bet), using sessions as samples.
     if n > 1 and total_bet:
-        resid = net - edge * bets
+        resid = main_net - edge * bets
         edge_se = resid.std(ddof=1) / (bets.mean() * math.sqrt(n))
     else:
         edge_se = float("nan")
@@ -165,7 +189,9 @@ def summarize(sessions: list[SessionResult]) -> dict[str, float]:
         "worst_max_drawdown": float(dd.max()),
         **{
             k: (float("nan") if v is None else float(v))
-            for k, v in {**interval_stats(sessions), **session_risk(sessions)}.items()
+            for k, v in {
+                **interval_stats(sessions), **side_bet_stats(sessions), **session_risk(sessions)
+            }.items()
         },
     }
 

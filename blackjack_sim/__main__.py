@@ -45,6 +45,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
     with pd.option_context("display.width", 200, "display.max_columns", 50,
                            "display.float_format", "{:,.3f}".format):
         print(result.summary_frame().T)
+        side_rows = result.side_bet_rows()
+        if side_rows:
+            print("\nSide bets (edge_pct: simulated, exact_edge_pct: calculated)")
+            print(pd.DataFrame(side_rows).to_string(index=False))
 
     out = args.out or f"results/{datetime.now():%Y%m%d-%H%M%S}"
     write_results(result, out)
@@ -106,11 +110,12 @@ def _cmd_kelly(args: argparse.Namespace) -> int:
     print(f"Play of {name!r}, {args.system} count, bankroll {session.bankroll:,.0f}, "
           f"{args.fraction:g} x Kelly\n")
     print(f"{'count':>6}{'% of rounds':>13}{'edge %':>9}{'+/- se':>8}{'smoothed %':>12}{'bet':>9}")
+    pct = 100 / profile.hands_per_seat
     for b in profile.bins:
         share = b.rounds / profile.rounds
         if share >= 0.001:
-            print(f"{b.count:>6}{100 * share:>13.2f}{100 * b.ev:>9.2f}{100 * b.ev_se:>8.2f}"
-                  f"{100 * profile.edge(b):>12.2f}{ramp[b.count]:>9,.0f}")
+            print(f"{b.count:>6}{100 * share:>13.2f}{pct * b.ev:>9.2f}{pct * b.ev_se:>8.2f}"
+                  f"{pct * profile.edge(b):>12.2f}{ramp[b.count]:>9,.0f}")
     print("(counts below 0.1% of rounds not shown)\n")
 
     bet = {"type": "count_table", "params": {"bets": format_ramp(ramp), "system": args.system}}

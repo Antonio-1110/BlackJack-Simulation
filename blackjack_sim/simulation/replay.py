@@ -23,11 +23,10 @@ import pickle
 import random
 from typing import Any
 
-from ..engine import Hand, Rules, SeatResult, ShoeView, Table, play_round
+from ..engine import Hand, Rules, SeatResult, ShoeView, Table, basic_strategy_key, play_round
 from ..engine.cards import Shoe
 from ..strategies import create_play
 from ..strategies.base import PlayStrategy
-from ..strategies.play.basic import BasicStrategy
 from .config import Candidate, SessionSettings
 
 CHECKPOINT_ROUNDS = 100
@@ -35,7 +34,7 @@ CHECKPOINT_ROUNDS = 100
 the rounds to play again when a session leaves the tape)."""
 
 # Shoe state a bet strategy can't see, so round snapshots leave it out.
-_HIDDEN_LISTS = ("_cards", "_in_play", "_in_play_seen")
+_HIDDEN_LISTS = ("_cards", "_in_play", "_in_play_seen", "_suits", "_in_play_suits")
 
 
 def ignores_bet(play: PlayStrategy) -> bool:
@@ -46,11 +45,12 @@ def ignores_bet(play: PlayStrategy) -> bool:
 
 def share_groups(candidates: list[Candidate]) -> list[list[int]]:
     """Indices of the candidates, grouped by shared card sequence. A candidate
-    whose play strategy may depend on the bet is a group of its own."""
+    whose play strategy may depend on the bet, or who places side bets (they
+    don't scale with the main bet), is a group of its own."""
     groups: dict[Any, list[int]] = {}
     for i, cand in enumerate(candidates):
         play = create_play(cand.play)
-        key = (type(play), tuple(sorted(play.config().items()))) if ignores_bet(play) else i
+        key = (type(play), tuple(sorted(play.config().items()))) if ignores_bet(play) and not cand.side_bets else i
         groups.setdefault(key, []).append(i)
     return list(groups.values())
 
@@ -59,22 +59,24 @@ class ReplayedSeat(SeatResult):
     """A recorded seat scaled to a bet. ``hands`` is built on first use, since
     few bet strategies look at it."""
 
-    __slots__ = ("_unit_hands", "_built")
+    __slots__ = ("_bet", "_unit_hands", "_built")
 
     def __init__(self, unit: SeatResult, bet: float, net: float, insurance_net: float) -> None:
         self.seat = unit.seat
-        self.initial_bet = bet
+        self.initial_bet = bet * unit.initial_bet  # two bets in Blackjack Switch
         self.insurance_bet = bet * unit.insurance_bet
         self.insurance_net = insurance_net
         self.net = net
         self.wagered = bet * unit.wagered
+        self.side_bets, self.side_net = (), 0.0
+        self._bet = bet
         self._unit_hands = unit.hands
         self._built: list[Hand] | None = None
 
     @property
     def hands(self) -> list[Hand]:
         if self._built is None:
-            self._built = [_scaled_hand(h, self.initial_bet) for h in self._unit_hands]
+            self._built = [_scaled_hand(h, self._bet) for h in self._unit_hands]
         return self._built
 
 
@@ -83,7 +85,9 @@ def _scaled_hand(hand: Hand, bet: float) -> Hand:
     for name in Hand.__slots__:
         setattr(out, name, getattr(hand, name))
     out.cards = list(hand.cards)
+    out.suits = hand.suits[:]
     out.bet = bet * hand.bet
+    out.free_bet = bet * hand.free_bet
     out.net = bet * hand.net
     return out
 
@@ -124,7 +128,7 @@ class Tape:
             raise ValueError(f"play strategy {play.key!r} does not declare ignores_bet")
         others = settings.other_players
         self._bets = [1.0] + [rules.table_min] * others
-        self._policies = [play] + [BasicStrategy()] * others
+        self._policies = [play] + [create_play(basic_strategy_key(rules))] * others
         self._table = Table(rules, 1 + others, shoe_rng)
         self._rounds: list[TapeRound] = []
         self._checkpoints: list[tuple[int, bytes]] = []

@@ -4,6 +4,7 @@ import pytest
 
 from blackjack_sim import Candidate, ExperimentConfig, Rules, SessionSettings, run_experiment, run_session
 from blackjack_sim import playground as pg
+from blackjack_sim.engine import game_rules
 from blackjack_sim.simulation import run_shared_session
 
 FLAT = Candidate("flat")
@@ -20,6 +21,26 @@ def test_one_profile_matches_a_normal_session(cand, extra):
     for i in range(3):
         alone = run_session(Rules(), settings, cand, i, record_log=True)
         assert run_shared_session(Rules(), settings, [cand], i, record_log=True) == [alone]
+
+
+SIDE = Candidate("side", side_bets={"21+3": 5, "perfect_pairs": 5})
+SWITCH = Candidate("switch", play={"type": "switch_basic"}, side_bets={"21+3": 5})
+
+
+@pytest.mark.parametrize("mode, cand", [("standard", SIDE), ("switch", SWITCH), ("spanish_21", SIDE), ("free_bet", MART)])
+@pytest.mark.parametrize("bankroll", [60, 1000])
+def test_one_profile_matches_a_normal_session_in_every_game(mode, cand, bankroll):
+    settings = SessionSettings(rounds=300, seed=4, other_players=1, bankroll=bankroll)
+    for i in range(3):
+        alone = run_session(game_rules(mode), settings, cand, i, record_log=True)
+        assert run_shared_session(game_rules(mode), settings, [cand], i, record_log=True) == [alone]
+
+
+def test_side_bets_only_touch_the_player_who_placed_them():
+    settings = SessionSettings(rounds=200, seed=6, bankroll=1e6)
+    plain, side = run_shared_session(Rules(), settings, [FLAT, SIDE])
+    assert plain.side_net == 0 and side.side_bets["21+3"][:2] == [200, 1000]
+    assert plain.path == run_shared_session(Rules(), settings, [FLAT, FLAT])[0].path
 
 
 def test_everyone_faces_the_same_dealer():

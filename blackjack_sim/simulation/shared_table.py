@@ -12,11 +12,10 @@ import math
 import random
 from collections.abc import Sequence
 
-from ..engine import HI_LO, Rules, Table, play_round
+from ..engine import HI_LO, Rules, Table, basic_strategy_key, play_round
 from ..strategies import BetContext, create_bet, create_play
-from ..strategies.play.basic import BasicStrategy
 from .config import Candidate, SessionSettings
-from .session import _EPS, SessionResult, _log_row, session_rngs
+from .session import _EPS, SessionResult, _log_row, affordable_side_bets, record_side_bets, session_rngs
 
 
 def run_shared_session(
@@ -41,10 +40,14 @@ def run_shared_session(
     rngs = [first_rng] + [
         random.Random(f"{settings.seed}:{session_index}:player:{i}") for i in range(1, n)
     ]
-    table = Table(rules, n + others, shoe_rng)
+    with_side_bets = any(c.side_bets for c in candidates)
+    table = Table(rules, n + others, shoe_rng, suited=with_side_bets)
     plays = [create_play(c.play, rng) for c, rng in zip(candidates, rngs)]
     bet_strategies = [create_bet(c.bet, rng) for c, rng in zip(candidates, rngs)]
-    policies = plays + [BasicStrategy()] * others
+    policies = plays + [create_play(basic_strategy_key(rules))] * others
+    boxes = rules.hands_per_seat  # each gets the full bet
+    min_bankroll = rules.table_min * boxes
+    side_bets = None
 
     start = float(settings.bankroll)
     results = [SessionResult(path=[start], log=[] if record_log else None) for _ in candidates]
@@ -53,7 +56,7 @@ def run_shared_session(
 
     for r in range(settings.rounds):
         for i in seated:
-            results[i].ruined = bankrolls[i] < rules.table_min - _EPS
+            results[i].ruined = bankrolls[i] < min_bankroll - _EPS
         seated = [i for i in seated if not results[i].ruined]
         if not seated:
             break
@@ -64,20 +67,27 @@ def run_shared_session(
             ctx = BetContext(r, bankrolls[i], start, rules, table.shoe_view)
             wanted = bet_strategies[i].bet(ctx)
             if wanted > 0:
-                bets[i] = min(max(wanted, rules.table_min), rules.table_max, bankrolls[i])
+                bets[i] = min(max(wanted, rules.table_min), rules.table_max, bankrolls[i] / boxes)
+        if with_side_bets:
+            side_bets = [
+                affordable_side_bets(c.side_bets, bankrolls[i] - bets[i] * boxes) for i, c in enumerate(candidates)
+            ] + [None] * others
         tc = HI_LO.true_count(table.shoe) if record_log else 0.0
 
-        result = play_round(table, bets, policies, bankrolls)
+        result = play_round(table, bets, policies, bankrolls, side_bets)
         staying = []
         for i in seated:
             res, seat = results[i], result.seats[i]
             res.shuffles += shuffled
             if seat is not None:
-                bankrolls[i] += seat.net
+                round_net = seat.net + seat.side_net
+                bankrolls[i] += round_net
                 res.hands += 1
                 res.initial_bet_total += seat.initial_bet
                 res.wagered_total += seat.wagered
-                res.net_sq_total += seat.net * seat.net
+                res.net_sq_total += round_net * round_net
+                if seat.side_bets:
+                    record_side_bets(res, seat)
                 res.max_bet = max(res.max_bet, seat.initial_bet)
                 bet_strategies[i].update(seat)
             res.path.append(bankrolls[i])
@@ -94,5 +104,5 @@ def run_shared_session(
         seated = staying
 
     for i in seated:
-        results[i].ruined = bankrolls[i] < rules.table_min - _EPS
+        results[i].ruined = bankrolls[i] < min_bankroll - _EPS
     return results

@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..engine import Rules
+from ..engine import Rules, validate_side_bets
 from ..strategies import create_bet, create_play
 
 MAX_SEATS = 7
@@ -20,11 +20,14 @@ class Candidate:
     name: str
     play: dict[str, Any] = field(default_factory=lambda: {"type": "basic", "params": {}})
     bet: dict[str, Any] = field(default_factory=lambda: {"type": "flat", "params": {}})
+    side_bets: dict[str, float] = field(default_factory=dict)
+    """Side bets placed every round the player bets, e.g. ``{"21+3": 5}``."""
 
     def validate(self) -> None:
         # Building the objects runs the parameter validation.
         create_play(self.play)
         create_bet(self.bet)
+        validate_side_bets(self.side_bets)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Candidate:
@@ -32,6 +35,7 @@ class Candidate:
             name=data["name"],
             play=_spec(data.get("play", "basic")),
             bet=_spec(data.get("bet", "flat")),
+            side_bets=dict(data.get("side_bets") or {}),
         )
 
 

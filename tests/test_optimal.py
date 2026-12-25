@@ -5,7 +5,7 @@ import random
 import pytest
 
 from blackjack_sim.__main__ import main
-from blackjack_sim.engine import Action, Decision, Hand, Rules, Table, play_round
+from blackjack_sim.engine import Action, Decision, Hand, Rules, Table, game_rules, play_round
 from blackjack_sim.optimal import UPCARDS, Calculator, Chart, optimal_chart
 from blackjack_sim.strategies import create_play
 from blackjack_sim.strategies.play.basic import chart_for
@@ -136,6 +136,14 @@ def test_unmodelled_rules_are_refused():
     object.__setattr__(rules, "surrender", "early")
     with pytest.raises(ValueError, match="doesn't model"):
         Calculator(rules)
+    for mode in ("free_bet", "spanish_21", "switch"):
+        with pytest.raises(ValueError, match="doesn't model"):
+            optimal_chart(game_rules(mode))
+
+
+def test_side_bet_paytables_do_not_matter():
+    rules = Rules(side_bet_paytables={"21+3": "100-40-30-10-5"})
+    assert optimal_chart(rules) is optimal_chart(Rules())
 
 
 @pytest.mark.parametrize("exact", [False, True])

@@ -22,10 +22,9 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ..engine import Rules, Table, get_system, play_round
+from ..engine import Rules, Table, basic_strategy_key, get_system, play_round
 from ..strategies import create_play
 from ..strategies.betting.ramp import bet_at, whole_count
-from ..strategies.play.basic import BasicStrategy
 from .stats import Z95, ratio_se
 
 if TYPE_CHECKING:
@@ -158,6 +157,8 @@ class CountProfile:
 
     system: str
     bins: list[CountBin]
+    hands_per_seat: int = 1
+    """Hands that each get the bet: 2 in Blackjack Switch."""
 
     def __post_init__(self) -> None:
         self.bins = sorted((b for b in self.bins if b.rounds), key=lambda b: b.count)
@@ -192,7 +193,7 @@ def _profile_chunk(
 ) -> dict[int, tuple[int, float, float]]:
     table_rules, system = Rules.from_dict(rules), get_system(system_name)
     table = Table(table_rules, 1 + other_players, random.Random(f"{seed}:shoe"))
-    policies = [create_play(play, random.Random(f"{seed}:player"))] + [BasicStrategy()] * other_players
+    policies = [create_play(play, random.Random(f"{seed}:player"))] + [create_play(basic_strategy_key(table_rules))] * other_players
     bets = [1.0] + [table_rules.table_min] * other_players
     bins: dict[int, tuple[int, float, float]] = {}
     for _ in range(rounds):
@@ -238,7 +239,7 @@ def profile_counts(
             b.rounds += n
             b.net += net
             b.net_sq += sq
-    return CountProfile(system, list(bins.values()))
+    return CountProfile(system, list(bins.values()), rules.hands_per_seat)
 
 
 # ------------------------------------------------------------- Kelly ramps
@@ -300,7 +301,7 @@ def ramp_outlook(
         ev += share * bet * b.ev
         second_moment += share * bet**2 * (variance + b.ev**2)
         ev_var += (share * bet) ** 2 * variance / b.rounds
-        avg_bet += share * bet
+        avg_bet += share * bet * profile.hands_per_seat
         played += share * (bet > 0)
     sd = math.sqrt(max(0.0, second_moment - ev**2))
     out: dict[str, float | None] = {

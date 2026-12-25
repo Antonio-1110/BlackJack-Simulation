@@ -26,6 +26,7 @@ from ...engine import SYSTEMS, Action, Decision, get_system
 from ..base import Param, PlayStrategy
 from ..registry import register_play
 from .indices import INDICES, PLAYS
+from .surrender import rescue_doubled, surrender_early
 
 _COLUMNS = "2 3 4 5 6 7 8 9 T A"
 
@@ -297,6 +298,12 @@ class BasicStrategy(PlayStrategy):
         if not self.deviations:
             return False
         return self._count(d.shoe) >= INDICES[self.system, d.rules.dealer_hits_soft_17].insurance
+
+    def take_early_surrender(self, d: Decision) -> bool:
+        return surrender_early(d.hand, d.dealer_value, d.rules.num_decks, d.rules.dealer_hits_soft_17)
+
+    def rescue_double(self, d: Decision) -> bool:
+        return rescue_doubled(d.hand.total, d.dealer_value, d.rules.dealer_hits_soft_17)
 
 
 def _resolve(code: str, legal: tuple[Action, ...]) -> Action:

@@ -3,6 +3,7 @@
 import pytest
 
 from blackjack_sim import Candidate, ExperimentConfig, Rules, SessionSettings, run_experiment
+from blackjack_sim.engine import game_rules
 from blackjack_sim.simulation import replay
 from blackjack_sim.simulation.config import SessionSettings as Settings
 from blackjack_sim.simulation.replay import Tape, ignores_bet, share_groups
@@ -23,6 +24,10 @@ RULES = {
     "no peek": Rules(dealer_peeks=False),
     "original bets only": Rules(dealer_peeks=False, no_peek_original_bets_only=True, resplit_aces=True),
     "csm": Rules(continuous_shuffle=True, num_decks=1),
+    "early surrender, rescue": Rules(surrender="early", double_rescue=True, double_any_cards=True),
+    "free bet": game_rules("free_bet"),
+    "spanish 21": game_rules("spanish_21"),
+    "switch": game_rules("switch"),
     "deep single deck": Rules(num_decks=1, penetration=1.0, charlie_cards=5),
 }
 
@@ -89,6 +94,11 @@ def test_bet_strategies_see_the_same_hands_and_shoe():
         assert seen == expected
     finally:
         del BET_STRATEGIES["spy"]
+
+
+def test_side_bets_keep_a_candidate_out_of_the_shared_cards():
+    side = Candidate("side", side_bets={"21+3": 5})
+    assert share_groups([Candidate("a"), side, Candidate("b"), side]) == [[0, 2], [1], [3]]
 
 
 def test_only_declared_strategies_share_cards():

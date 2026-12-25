@@ -57,7 +57,9 @@ _BUST, _BLACKJACK = 5, 6  # dealer outcomes; 0..4 are totals 17..21
 
 # Rules that don't change how to play, and the ones the calculator models. Any
 # other rule must keep its default: a wrong answer would be worse than none.
-_IRRELEVANT = ("penetration", "burn_cards", "continuous_shuffle", "table_min", "table_max")
+_IRRELEVANT = (
+    "penetration", "burn_cards", "continuous_shuffle", "table_min", "table_max", "side_bet_paytables",
+)
 _MODELLED = (
     "num_decks", "dealer_hits_soft_17", "dealer_peeks", "no_peek_original_bets_only",
     "blackjack_payout", "insurance", "double_on", "double_after_split", "max_split_hands",

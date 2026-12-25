@@ -62,6 +62,10 @@ class ShoeView:
         return self._shoe.total_cards
 
     @property
+    def cards_per_deck(self) -> int:
+        return self._shoe.cards_per_deck
+
+    @property
     def penetration(self) -> float:
         return self._shoe.penetration
 
@@ -104,6 +108,12 @@ class HandView:
     @property
     def cards(self) -> tuple[int, ...]:
         return tuple(self._hand.cards)
+
+    @property
+    def suits(self) -> tuple[int, ...]:
+        """Suits of ``cards`` (0-3 = clubs, diamonds, hearts, spades). Empty
+        when the shoe doesn't deal suits."""
+        return tuple(self._hand.suits)
 
     @property
     def total(self) -> int:
@@ -156,6 +166,15 @@ class HandView:
         return self._hand.bet
 
     @property
+    def free_bet(self) -> float:
+        """The part of ``bet`` that is the casino's money (free bets)."""
+        return self._hand.free_bet
+
+    @property
+    def switched(self) -> bool:
+        return self._hand.switched
+
+    @property
     def doubled(self) -> bool:
         return self._hand.doubled
 
@@ -177,4 +196,4 @@ class HandView:
 
     def __repr__(self) -> str:
         soft = "soft " if self.is_soft else ""
-        return f"Hand([{format_cards(self._hand.cards)}] {soft}{self.total}, bet={self.bet})"
+        return f"Hand([{format_cards(self._hand.cards, self._hand.suits)}] {soft}{self.total}, bet={self.bet})"

@@ -7,6 +7,7 @@ import pytest
 
 from blackjack_sim import Candidate, ExperimentConfig, Rules, SessionSettings, run_experiment
 from blackjack_sim.__main__ import main
+from blackjack_sim.engine import game_rules
 from blackjack_sim.simulation.experiment import SUMMARY_COLUMNS
 from blackjack_sim.simulation.risk import (
     RISK_KEYS,
@@ -156,6 +157,13 @@ def test_outlook_agrees_with_simulating_the_ramp():
     assert s["avg_bet"] == pytest.approx(o["avg_bet"], rel=0.05)
     assert s["sd_per_hand"] == pytest.approx(o["sd_per_round"], rel=0.05)
     assert abs(s["ev_per_hand"] - o["ev_per_round"]) < 4 * math.hypot(s["ev_per_hand_se"], o["ev_se"])
+
+
+def test_switch_bets_twice_per_round():
+    profile = profile_counts(game_rules("switch"), "switch_basic", rounds=2000)
+    outlook = ramp_outlook(profile, {0: 10.0}, 10_000)
+    assert outlook["avg_bet"] == pytest.approx(20)  # the initial bet a session reports
+    assert outlook["edge_pct"] == pytest.approx(100 * outlook["ev_per_round"] / 20)
 
 
 def test_ramp_text_and_lookup():
