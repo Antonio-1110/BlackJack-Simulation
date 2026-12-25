@@ -54,6 +54,9 @@ def write_results(result: ExperimentResult, out_dir: str | Path) -> Path:
     (out / "config.json").write_text(json.dumps(result.config.to_dict(), indent=2) + "\n")
     result.summary_frame().to_csv(out / "summary.csv")
     sessions_frame(result).to_csv(out / "sessions.csv", index=False)
+    side_rows = result.side_bet_rows()
+    if side_rows:
+        pd.DataFrame(side_rows).to_csv(out / "side_bets.csv", index=False)
     percentile_frame(result).to_csv(out / "bankroll_percentiles.csv")
     for cand in result.candidates:
         log = cand.sessions[0].log if cand.sessions else None

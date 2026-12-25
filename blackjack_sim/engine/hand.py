@@ -15,6 +15,9 @@ class Action(str, Enum):
     SURRENDER = "surrender"
     INSURANCE = "insurance"
     NO_INSURANCE = "no_insurance"
+    NO_SURRENDER = "no_surrender"  # declines early surrender or double down rescue
+    SWITCH = "switch"
+    NO_SWITCH = "no_switch"
 
 
 class Outcome(str, Enum):
@@ -31,16 +34,24 @@ class Hand:
 
     ``hard`` is the total counting every Ace as 1; ``total`` promotes one Ace
     to 11 when that does not bust (a *soft* hand).
+
+    ``free_bet`` is the part of ``bet`` the casino put up (Free Bet Blackjack):
+    it wins like the player's own money but costs nothing when it loses.
+    ``suits`` runs parallel to ``cards`` when the shoe deals suits, else it is
+    empty.
     """
 
     __slots__ = (
         "cards",
+        "suits",
         "bet",
+        "free_bet",
         "hard",
         "has_ace",
         "doubled",
         "split_depth",
         "from_split_aces",
+        "switched",
         "surrendered",
         "done",
         "outcome",
@@ -49,12 +60,15 @@ class Hand:
 
     def __init__(self, bet: float = 0.0, split_depth: int = 0) -> None:
         self.cards: list[int] = []
+        self.suits: list[int] | tuple[int, ...] = ()
         self.bet = bet
+        self.free_bet = 0.0
         self.hard = 0
         self.has_ace = False
         self.doubled = False
         self.split_depth = split_depth
         self.from_split_aces = False
+        self.switched = False
         self.surrendered = False
         self.done = False
         self.outcome: Outcome | None = None
@@ -67,6 +81,17 @@ class Hand:
             self.hard += 1
         else:
             self.hard += 10 if rank >= 10 else rank
+
+    def switch_second_card(self, other: Hand) -> None:
+        """Swap second cards with ``other`` (Blackjack Switch)."""
+        for name in ("cards", "suits"):
+            mine, theirs = getattr(self, name), getattr(other, name)
+            if mine:
+                mine[1], theirs[1] = theirs[1], mine[1]
+        for hand in (self, other):
+            hand.has_ace = 1 in hand.cards
+            hand.hard = sum(min(c, 10) for c in hand.cards)
+            hand.switched = True
 
     @property
     def total(self) -> int:
@@ -88,13 +113,14 @@ class Hand:
 
     @property
     def is_blackjack(self) -> bool:
-        """A natural: two-card 21 that did not come from a split."""
+        """A natural: two-card 21 that did not come from a split or a switch."""
         # Inlined is_split / total: called for every hand at settlement.
         return (
             len(self.cards) == 2
             and not self.split_depth
             and self.has_ace
             and self.hard == 11
+            and not self.switched
         )
 
     @property
@@ -112,4 +138,4 @@ class Hand:
 
     def __repr__(self) -> str:
         soft = "soft " if self.is_soft else ""
-        return f"Hand([{format_cards(self.cards)}] {soft}{self.total}, bet={self.bet})"
+        return f"Hand([{format_cards(self.cards, self.suits)}] {soft}{self.total}, bet={self.bet})"

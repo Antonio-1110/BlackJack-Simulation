@@ -22,10 +22,11 @@ import types
 from collections.abc import Callable
 from typing import Any
 
-from .engine import Rules
+from .engine import Rules, basic_strategy_key
 from .simulation.config import Candidate, SessionSettings
 from .simulation.session import SessionResult, run_session
-from .simulation.stats import interval_stats, paired_edge_difference
+from .simulation.shared_table import run_shared_session
+from .simulation.stats import interval_stats, paired_edge_difference, side_bet_stats
 from .strategies import BET_STRATEGIES, PLAY_STRATEGIES, BetStrategy, PlayStrategy
 
 USER_MODULE = "user_strategy"
@@ -53,49 +54,72 @@ class StrategyError(Exception):
 def run(code: str, settings: dict[str, Any], progress: ProgressFn | None = None) -> dict[str, Any]:
     """Load ``code``, play the sessions and return JSON-ready results.
 
-    ``settings`` has ``rules`` (``Rules`` fields), ``session``
-    (``SessionSettings`` fields) and ``compare`` (also run the baseline).
+    ``settings`` has ``rules`` (``Rules`` fields, or a ``game_mode`` plus
+    overrides), ``session`` (``SessionSettings`` fields), ``compare`` (also run
+    the baseline) and ``side_bets`` (``{name: amount}``, yours only). With
+    ``session.shared_table`` the baseline sits at your table, and its cards are
+    added to the hand log.
     """
     rules = Rules.from_dict(settings.get("rules"))
     session = SessionSettings(**(settings.get("session") or {}))
     session.validate()
 
     play_cls, bet_cls = load_strategies(code)
+    basic = {"type": basic_strategy_key(rules)}  # the right one for the game being played
     yours = Candidate(
         YOURS,
-        play={"type": USER_PLAY_KEY} if play_cls else {"type": "basic"},
+        play={"type": USER_PLAY_KEY} if play_cls else basic,
         bet={"type": USER_BET_KEY} if bet_cls else _flat(rules),
+        side_bets=dict(settings.get("side_bets") or {}),
     )
     candidates = [yours]
     if settings.get("compare", True):
-        candidates.append(Candidate(BASELINE, play={"type": "basic"}, bet=_flat(rules)))
+        candidates.append(Candidate(BASELINE, play=basic, bet=_flat(rules)))
+    if session.shared_table:
+        session.check_seats(len(candidates))
     for c in candidates:
         _user_errors(c.validate)
 
     total = session.sessions * len(candidates)
     done = 0
-    out = []
-    all_sessions: list[list[SessionResult]] = []
-    for ci, cand in enumerate(candidates):
-        sessions = []
+    all_sessions: list[list[SessionResult]] = [[] for _ in candidates]
+
+    def played(count: int) -> None:
+        nonlocal done
+        before, done = done, done + count
+        if progress and (done // 5 > before // 5 or done == total):
+            progress(done, total)
+
+    if session.shared_table:
         for i in range(session.sessions):
-            sessions.append(
-                _user_errors(run_session, rules, session, cand, i, record_log=ci == 0 and i == 0)
-            )
-            done += 1
-            if progress and (done % 5 == 0 or done == total):
-                progress(done, total)
-        out.append(_candidate_result(cand, sessions, session.rounds))
-        all_sessions.append(sessions)
+            seats = _user_errors(run_shared_session, rules, session, candidates, i, record_log=i == 0)
+            for sessions, result in zip(all_sessions, seats):
+                sessions.append(result)
+            played(len(candidates))
+    else:
+        for ci, cand in enumerate(candidates):
+            for i in range(session.sessions):
+                all_sessions[ci].append(
+                    _user_errors(run_session, rules, session, cand, i, record_log=ci == 0 and i == 0)
+                )
+                played(1)
+
+    out = [_candidate_result(c, s, session.rounds) for c, s in zip(candidates, all_sessions)]
+    logs = [c.pop("log") for c in out]
+    if session.shared_table and len(logs) == 2:
+        # Same rounds, so line the baseline up next to you (until it leaves).
+        for mine, base in zip(*logs):
+            mine.update(base_player=base["player"], base_outcome=base["outcome"], base_net=base["net"])
 
     return {
         "candidates": out,
         # Your edge minus the baseline's, with a paired 95% interval (both
-        # play session i on the same shoe seed). None without a baseline.
+        # play session i on the same shoe seed, or at the same table). None
+        # without a baseline.
         "comparison": paired_edge_difference(*all_sessions) if len(all_sessions) == 2 else None,
         "play": play_cls.__name__ if play_cls else None,
         "bet": bet_cls.__name__ if bet_cls else None,
-        "log": out[0].pop("log"),
+        "log": logs[0],
     }
 
 
@@ -275,12 +299,13 @@ def summary(sessions: list[SessionResult]) -> dict[str, float | None]:
     (which needs numpy); a test keeps the two in step."""
     n = len(sessions)
     net = [s.net for s in sessions]
+    main_net = [s.main_net for s in sessions]  # the edge leaves side bets out
     bets = [s.initial_bet_total for s in sessions]
     hands = sum(s.hands for s in sessions)
     total_bet = sum(bets)
-    edge = sum(net) / total_bet if total_bet else 0.0
+    edge = sum(main_net) / total_bet if total_bet else 0.0
     if n > 1 and total_bet:
-        resid = [x - edge * b for x, b in zip(net, bets)]
+        resid = [x - edge * b for x, b in zip(main_net, bets)]
         edge_se = _std(resid) / ((total_bet / n) * math.sqrt(n))
     else:
         edge_se = None  # undefined with a single session
@@ -304,6 +329,7 @@ def summary(sessions: list[SessionResult]) -> dict[str, float | None]:
         "start": sessions[0].start,
         "mean_final": sum(s.final for s in sessions) / n,
         **interval_stats(sessions),
+        **side_bet_stats(sessions),
     }
 
 

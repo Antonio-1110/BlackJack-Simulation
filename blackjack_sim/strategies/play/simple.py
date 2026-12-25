@@ -17,6 +17,7 @@ from ..registry import register_play
 @register_play
 class ThresholdStrategy(PlayStrategy):
     key = "threshold"
+    ignores_bet = True
     label = "Stand on threshold"
     description = "Hit until the hand total reaches a threshold, then stand. Never doubles or splits."
     params = (
@@ -34,6 +35,7 @@ class ThresholdStrategy(PlayStrategy):
 @register_play
 class MimicDealerStrategy(PlayStrategy):
     key = "mimic_dealer"
+    ignores_bet = True
     label = "Mimic the dealer"
     description = "Play exactly like the dealer: hit below 17 (optionally hit soft 17)."
     params = (Param("hit_soft_17", bool, False, "Hit soft 17 like an H17 dealer."),)

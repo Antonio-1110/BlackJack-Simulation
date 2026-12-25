@@ -13,8 +13,8 @@ from .registry import (
 )
 
 # Importing the modules registers the built-in strategies.
-from .play import basic, simple, trained  # noqa: E402,F401
-from .betting import counting, progressions  # noqa: E402,F401
+from .play import basic, game_modes, optimal, simple, trained  # noqa: E402,F401
+from .betting import counting, progressions, ramp  # noqa: E402,F401
 
 __all__ = [
     "BET_STRATEGIES",

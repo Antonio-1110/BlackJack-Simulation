@@ -124,11 +124,21 @@ possibly a re-split) is allowed.
 | `HIT` | always, except split aces when `hit_split_aces` is off |
 | `DOUBLE` | first two cards of a hand; total allowed by `double_on`; after a split only with `double_after_split`; you can afford another bet |
 | `SPLIT` | two cards of equal value (any two ten-value cards count); fewer than `max_split_hands` hands; aces again only with `resplit_aces`; you can afford it |
-| `SURRENDER` | `surrender = "late"`; first two cards; not after a split |
+| `SURRENDER` | `surrender` is `"late"` or `"early"`; first two cards; not after a split |
 
 **Insurance** is a separate question. When the dealer shows an Ace, the engine calls
 `take_insurance(decision)`, which returns `True` or `False`. The default is
 `False`: insurance is a losing bet unless you are counting cards.
+
+**Other yes/no questions.** Some rules (§8) add a question of their own. Each is a
+method that returns `True` or `False`, and the default is always `False`, so a
+strategy that doesn't know about them still works:
+
+| Method | Asked when | `True` means |
+|---|---|---|
+| `take_early_surrender(d)` | `surrender = "early"` and the dealer shows an Ace or ten, before the dealer checks for blackjack | give up half the bet |
+| `rescue_double(d)` | `double_rescue` is on and you doubled without busting or reaching 21 | give up the original bet, take the doubled part back |
+| `switch_cards(d)` | `switch` is on; `d.hand` and `d.other_hand` are your two hands | swap their second cards |
 
 **Building on basic strategy.** Most good strategies are "basic strategy, except…".
 Subclass `BasicStrategy` and override only the cases you care about:
@@ -237,7 +247,7 @@ class SimpleSpread(BetStrategy):
 
 | Field | Type | Meaning |
 |---|---|---|
-| `d.kind` | `str` | `"play"`, or `"insurance"` (routed to `take_insurance` for you) |
+| `d.kind` | `str` | `"play"`, or a yes/no question: `"insurance"`, `"early_surrender"`, `"rescue"`, `"switch"` (each routed to its own method for you, see §2) |
 | `d.hand` | `HandView` | the hand being played (see below) |
 | `d.dealer_value` | `int` | dealer upcard value, **1 = Ace**, 2-10 (faces are 10) |
 | `d.dealer_up` | `int` | dealer upcard rank 1-13, if you care about J/Q/K |
@@ -245,7 +255,8 @@ class SimpleSpread(BetStrategy):
 | `d.hand_index` / `d.num_hands` | `int` | which of your hands this is, and how many you have (after splits) |
 | `d.rules` | `Rules` | the table rules (see §8), e.g. `d.rules.dealer_hits_soft_17` |
 | `d.shoe` | `ShoeView` | card-counting information (see below) |
-| `d.seat` | `int` | your seat number (0 in normal experiments) |
+| `d.seat` | `int` | your seat number (0 unless several profiles share a table, see §8) |
+| `d.other_hand` | `HandView` or `None` | your second hand, only for the switch question |
 
 ### A hand: `HandView`
 
@@ -262,6 +273,8 @@ A read-only view of the hand: you can read every field below but not change it.
 | `hand.is_split`, `hand.split_depth` | whether the hand came from a split, and how many splits deep |
 | `hand.from_split_aces` | hand started from splitting aces |
 | `hand.bet`, `hand.doubled` | money on this hand, and whether it was doubled |
+| `hand.free_bet` | the part of `hand.bet` the casino put up (Free Bet Blackjack) |
+| `hand.suits` | tuple of suits, 0-3 = clubs, diamonds, hearts, spades; empty unless side bets or the Spanish 21 bonuses need suits |
 
 ### Counting information: `ShoeView`
 
@@ -273,7 +286,8 @@ read-only view of the shoe (`seen` is a tuple):
 | `shoe.seen[v]` | how many cards of value `v` (1 = Ace … 10) have been **seen face up** since the shuffle. This includes other players' cards and the dealer's upcard; the hole card is added once it's turned over |
 | `shoe.seen_total` | total cards seen since the shuffle |
 | `shoe.unseen_cards` | cards not yet seen (still in the shoe, plus the burn card and the hole card) |
-| `shoe.decks_remaining` | `unseen_cards / 52`, the divisor for a true count |
+| `shoe.decks_remaining` | `unseen_cards / cards_per_deck`, the divisor for a true count |
+| `shoe.cards_per_deck` | 52, or 48 with Spanish decks |
 | `shoe.num_decks`, `shoe.total_cards`, `shoe.penetration` | shoe setup |
 | `shoe.dealt` | cards drawn since the shuffle |
 | `shoe.needs_shuffle` | the cut card has come out (a shuffle happens before the next round) |
@@ -306,8 +320,9 @@ To build your own, pass one tag per card value (Ace first):
 |---|---|
 | `result.net` | money won (+) or lost (−) this round, including doubles, splits and insurance |
 | `result.won` / `result.lost` | `net > 0` / `net < 0` (a push is neither) |
-| `result.initial_bet` | the bet actually placed (after clamping) |
-| `result.wagered` | all money risked this round (doubles, splits, insurance included) |
+| `result.initial_bet` | the bet actually placed (after clamping); both hands together in Blackjack Switch |
+| `result.wagered` | all your own money risked this round (doubles, splits, insurance included; free bets not) |
+| `result.side_bets`, `result.side_net` | side bet results, not part of `net` |
 | `result.hands` | the final hands: each has `.cards`, `.total`, `.outcome`, `.net`, `.doubled` |
 | `result.insurance_bet`, `result.insurance_net` | insurance taken and its result |
 
@@ -476,6 +491,12 @@ failing test.
   the simulator models.
 - **Keep state in `reset()`, not `__init__`.** Otherwise one session's streak
   leaks into the next.
+- **Say so if your play strategy ignores the bet.** Set `ignores_bet = True` on the
+  class when every choice depends only on the cards, the count and the rules: not on
+  `d.hand.bet`, `self.rng` or anything remembered between decisions. Profiles that share
+  such a play strategy are then simulated once and replayed under each bet strategy,
+  with identical results (eight progressions run about 2.5 times faster). Built-in
+  basic, threshold and mimic-dealer already do; subclasses have to repeat it.
 - **Use `self.rng` for anything random.** A play strategy that uses randomness, or
   draws a different number of cards, will drift onto different cards than the
   baseline. That's still fair, just noisier to compare.
@@ -505,7 +526,18 @@ writes a full default config to start from.
 **Session settings:** `rounds` (maximum per session), `sessions` (Monte Carlo
 repetitions), `bankroll`, `win_target` / `stop_loss` (end a session once up/down
 that much; 0 = off), `other_players` (extra basic-strategy seats that only use up
-cards) and `seed`.
+cards), `shared_table` and `seed`.
+
+**Several profiles at one table.** By default every profile plays alone, on the same
+shuffles as the others. With `"shared_table": true` they all sit at one table instead, in
+the order they are listed: they share the shoe, face the same dealer hands and see each
+other's cards (up to 7 seats, including `other_players`). Someone who goes broke or hits
+a limit leaves, and the rest play on. Use it to watch strategies side by side as in a
+casino (`configs/same_table.json` is an example). To measure a small difference, leave it
+off: playing the same cards cancels more of the luck than facing the same dealer does.
+
+**Candidates** can also place side bets every round they play:
+`"side_bets": {"21+3": 5, "perfect_pairs": 5}` (see below).
 
 **Table rules** (`blackjack_sim/engine/rules.py`):
 
@@ -516,21 +548,112 @@ cards) and `seed`.
 | `burn_cards` | 1 | cards burned after each shuffle |
 | `continuous_shuffle` | false | reshuffle every round (a CSM) |
 | `dealer_hits_soft_17` | false | H17 when true, S17 when false |
+| `spanish_deck` | false | 48-card decks without the tens |
+| `dealer_22_pushes` | false | a dealer 22 pushes every hand except a natural |
 | `dealer_peeks` | true | US hole-card game; false = European no-hole-card |
 | `no_peek_original_bets_only` | false | no-hole-card: a dealer blackjack only takes the original bet |
 | `blackjack_payout` | 1.5 | 1.5 = 3:2, 1.2 = 6:5 |
 | `insurance` | true | insurance offered against an Ace |
+| `player_21_wins` | false | a player 21 always wins, and a player blackjack beats a dealer blackjack |
+| `bonus_21` | false | Spanish 21 bonuses: 5, 6, 7+ card 21 pay 3:2, 2:1, 3:1; 6-7-8 and 7-7-7 pay 3:2, suited 2:1, spades 3:1; not after doubling |
 | `double_on` | `"any"` | `"any"`, `"9-11"` or `"10-11"` |
+| `double_any_cards` | false | double on any number of cards, not just the first two |
 | `double_after_split` | true | DAS |
+| `double_rescue` | false | surrender the original bet after doubling |
+| `free_doubles` / `free_splits` | false | the casino pays for doubling a two-card hard 9-11 / splitting any pair except tens |
 | `max_split_hands` | 4 | hands you can split up to (1 disables splitting) |
 | `resplit_aces` / `hit_split_aces` | false | split-aces rules |
-| `surrender` | `"none"` | `"none"` or `"late"` |
+| `surrender` | `"none"` | `"none"`, `"late"` or `"early"` (against an Ace or ten: asked before the dealer checks for blackjack) |
 | `charlie_cards` | 0 | auto-win with this many cards without busting (0 = off) |
-| `table_min` / `table_max` | 10 / 1000 | betting limits |
+| `switch` | false | Blackjack Switch: two hands with equal bets, second cards may be swapped |
+| `side_bet_paytables` | `{}` | paytable per side bet if not the default, e.g. `{"21+3": "100-40-30-10-5"}` |
+| `table_min` / `table_max` | 10 / 1000 | betting limits (per hand in Blackjack Switch) |
+
+### Game modes
+
+A game mode is a ready-made set of rules. Name it in a config with
+`"rules": {"game_mode": "spanish_21"}`, or in Python with `game_rules("spanish_21")`.
+Any other rule you list overrides the mode.
+
+| `game_mode` | Game | Play strategy | What changes |
+|---|---|---|---|
+| `standard` | Blackjack | `basic` | nothing |
+| `free_bet` | Free Bet Blackjack | `free_bet_basic` | free doubles on hard 9-11 and free splits except tens; a dealer 22 pushes; H17 |
+| `spanish_21` | Spanish 21 | `spanish_21_basic` | no tens; a player 21 always wins, with bonuses; double on any cards, rescue, late surrender, hit split aces; H17 |
+| `switch` | Blackjack Switch | `switch_basic` | two hands whose second cards you may swap; blackjack pays 1:1; a dealer 22 pushes; H17 |
+
+Use the play strategy made for the game: `basic` still runs in the other games but gives
+up part of the edge. The charts are for six decks and come from
+`scripts/derive_charts.py`. The Spanish 21 "super bonus" (a fixed prize for a suited
+7-7-7 against a 7) and redoubling are not modelled.
+
+```python
+from blackjack_sim import Candidate, ExperimentConfig, SessionSettings, run_experiment
+from blackjack_sim.engine import game_rules
+
+config = ExperimentConfig(
+    rules=game_rules("free_bet"),
+    session=SessionSettings(rounds=200, sessions=20, bankroll=10_000),
+    candidates=[
+        Candidate("Free Bet chart", play={"type": "free_bet_basic"}),
+        Candidate("Ordinary basic strategy", play={"type": "basic"}, side_bets={"21+3": 5}),
+    ],
+)
+result = run_experiment(config)
+print(result.summary_frame()[["edge_pct", "edge_se_pct"]])
+print(result.side_bet_rows())   # simulated return next to the exact one
+```
+
+### Side bets
+
+Side bets are settled from your first two cards and the dealer's upcard, whatever
+happens to the main hand. They are never part of `edge_pct`.
+
+| Side bet | Wins with | Paytables (the first is the default) |
+|---|---|---|
+| `21+3` | a flush, straight, three of a kind or better from those three cards | `9-1` (everything pays 9:1), `100-40-30-10-5` (suited trips, straight flush, trips, straight, flush) |
+| `perfect_pairs` | a pair: same suit, same colour, or mixed | `25-12-6`, `30-10-5` |
+
+A custom paytable is a dict of outcomes, and outcomes you leave out lose:
+`"side_bet_paytables": {"21+3": {"flush": 7, "straight": 7}}`. The outcome names and
+the place to add a side bet are in `blackjack_sim/engine/side_bets.py`.
 
 To add a new variant, add a field to `Rules` and read it in
 `blackjack_sim/engine/table.py`. Add a widget for it in `rules_sidebar()` in the
 app.
+
+### The optimal strategy for any rules
+
+Printed charts cover the common games. For anything else, let the calculator work the
+best play out from the rules:
+
+```bash
+python -m blackjack_sim optimal --decks 6 --no-peek --charlie 5   # chart and house edge
+```
+
+It is also a play strategy, so it can be simulated next to the others:
+`{"type": "optimal"}`, or with `"params": {"exact_cards": true}` to play by the exact
+cards instead of the total. The first run with a new rule set takes a few extra seconds.
+From Python:
+
+```python
+from blackjack_sim import Rules
+from blackjack_sim.optimal import Calculator
+
+calc = Calculator(Rules(num_decks=1, dealer_hits_soft_17=True))
+print(calc.action_evs((10, 2), 4))   # expected value of each action for 10,2 v 4
+```
+
+It assumes a fresh shoe, and raises an error for a rule it doesn't model, such as the game
+modes, early surrender and rescuing a double.
+
+### Index plays for card counters
+
+`{"type": "basic", "params": {"deviations": true, "system": "zen"}}` changes plays with
+the count: the Illustrious 18 (insurance among them) and, where late surrender is allowed,
+the Fab 4. `system` is any counting system from §4. Give the `count_spread` bet strategy
+the same one. KO's indices use a true count corrected for its built-in drift, not the raw
+running count.
 
 ---
 
@@ -542,6 +665,7 @@ Per profile, the summary reports:
 |---|---|
 | `edge_pct` ± `edge_se_pct` | total profit ÷ total initial bets, in %. This is the number bet sizing can't change without information |
 | `mean_net`, `median_net`, `p05_net`, `p95_net`, `std_net` | the distribution of session profit |
+| `side_edge_pct` ± `side_edge_se_pct`, `side_mean_net` | side bets only: return per unit bet, and mean profit per session. Shown when a profile places side bets; `mean_net`, `ev_per_hand` and the bankroll figures include them |
 | `prob_profit` | share of sessions that ended up |
 | `prob_ruin` | share of sessions that fell below the table minimum |
 | `prob_target`, `prob_stop_loss` | share of sessions that hit the win target or the stop loss |
@@ -557,8 +681,48 @@ percentage points with a paired 95% interval. Profiles play the same shuffles, s
 paired interval is much tighter than comparing two separate intervals
 (`blackjack_sim/simulation/stats.py`).
 
+### Card counting metrics and risk of ruin
+
+These columns come from the profit and variance per round, not from counting ruined
+sessions, so you can hold them against the simulated numbers. "Per round" includes the
+rounds you sat out.
+
+| Column | Meaning |
+|---|---|
+| `di` (`di_ci_low`, `di_ci_high`) | desirability index: 1000 × profit per round ÷ its standard deviation. Compares bet spreads and games regardless of bet size |
+| `score` | SCORE = DI²: expected profit per 100 rounds for a Kelly bettor with a $10,000 bankroll. Empty without a positive edge |
+| `n0` | rounds until the expected profit equals one standard deviation. Lower is better; empty without a positive edge |
+| `ror_analytic` | risk of ruin within the session's rounds, from the random-walk formula. Compare with `prob_ruin` |
+| `ror_forever` | risk of ruin if you never stop: `exp(-2 × profit × bankroll ÷ variance)`, or 1 without an edge |
+
+SCORE and N0 magnify noise, so check the interval on `di` first: if it includes 0, the
+run is too short to say the profile wins at all. The formulas assume bets that are flat
+or follow the count. For bets that chase past results, such as a Martingale, trust
+`prob_ruin`. They also ignore a win target or stop loss.
+
+**Kelly bet ramps.** `kelly` measures the edge at each count for a profile's play
+strategy, works out the bet per count that makes the bankroll grow fastest, and prints
+the analytic outlook next to a simulation of that ramp:
+
+```bash
+python -m blackjack_sim kelly configs/counting.json --candidate "Hi-Lo 1-12 + I18" --fraction 0.5
+```
+
+It ends with a `count_table` bet strategy to paste into a config. The same from Python:
+
+```python
+from blackjack_sim import Rules
+from blackjack_sim.simulation import kelly_ramp, profile_counts, ramp_outlook
+from blackjack_sim.strategies.betting.ramp import format_ramp
+
+profile = profile_counts(Rules(), "basic", system="hi_lo", rounds=20_000)  # use 1,000,000 or more
+ramp = kelly_ramp(profile, bankroll=10_000, fraction=0.5, min_bet=10, max_bet=200)
+print(format_ramp(ramp))
+print(ramp_outlook(profile, ramp, bankroll=10_000, rounds=1_000))
+```
+
 The frontend adds bankroll-over-time charts (median or mean, with a 5–95% band),
-profit histograms, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
+profit histograms, the edge with its 95% range, a risk-vs-return chart, a hand-by-hand log and CSV downloads.
 The CLI writes the same data to `results/<timestamp>/`.
 
 ---
@@ -570,18 +734,26 @@ blackjack_sim/
 ├── engine/                 # game mechanics only: no betting systems, no files
 │   ├── cards.py            # Shoe (cut card, burn card, tracks seen cards for counting)
 │   ├── rules.py            # Rules dataclass: every house rule is a field
+│   ├── modes.py            # game modes: named sets of rules (Free Bet, Spanish 21, Switch)
+│   ├── side_bets.py        # 21+3 and Perfect Pairs with their paytables
 │   ├── hand.py             # Hand, Action, Outcome
 │   ├── table.py            # the round engine (a generator that yields Decisions)
 │   └── counting.py         # Hi-Lo, KO, Omega II, Zen, Wong Halves...
 ├── strategies/
 │   ├── base.py             # PlayStrategy / BetStrategy interfaces + Param schema
 │   ├── registry.py         # "type" name -> class, used by JSON configs and the UI
-│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + Illustrious 18
+│   ├── play/basic.py       # basic strategy (H17/S17, DAS, surrender) + index plays
+│   ├── play/indices.py     # Illustrious 18 and Fab 4 numbers for every counting system
+│   ├── play/optimal.py     # plays what optimal.py works out for the table's rules
+│   ├── play/game_modes.py  # charts for Free Bet, Spanish 21 and Blackjack Switch
+│   ├── play/surrender.py   # when basic strategy surrenders early or rescues a double
 │   ├── play/simple.py      # threshold, mimic dealer, legacy linear/sigmoid, random
 │   ├── play/trained.py     # plays a policy trained with rl/ (bundled ones in play/policies/)
 │   ├── betting/progressions.py  # flat, Martingale, Paroli, D'Alembert, Fibonacci,
 │   │                            # Oscar's Grind, 1-3-2-6, random volatility, proportional
-│   └── betting/counting.py      # true-count bet spread (with optional Wonging)
+│   ├── betting/counting.py      # true-count bet spread (with optional Wonging)
+│   └── betting/ramp.py          # a bet for each count, e.g. a Kelly ramp
+├── optimal.py              # exact EVs, best chart and house edge from the rules
 ├── playground.py           # runs code typed into the browser Strategy Lab
 ├── rl/                     # Gymnasium envs (optional dependency)
 │   ├── env.py              # BlackjackEnv: one round per episode, action masks
@@ -592,18 +764,23 @@ blackjack_sim/
 ├── simulation/
 │   ├── config.py           # ExperimentConfig <-> JSON
 │   ├── session.py          # one player + bankroll over N rounds
+│   ├── shared_table.py     # the same with several profiles at one table
 │   ├── experiment.py       # many sessions per profile, in parallel, + summary stats
 │   ├── stats.py            # confidence intervals and paired comparisons (pure Python)
-│   ├── analysis.py         # dealer outcome table (sanity check)
+│   ├── replay.py           # simulate the cards once, replay them under many bet strategies
+│   ├── risk.py             # risk of ruin, SCORE / N0 / DI, Kelly ramps (pure Python)
+│   ├── analysis.py         # dealer outcome table, exact side bet edges
 │   └── export.py           # CSV output
 └── __main__.py             # CLI
-app/streamlit_app.py        # frontend
+app/streamlit_app.py        # frontend (label_layout.py places its chart labels)
 web/                        # the browser Strategy Lab (static page, Python via Pyodide)
 scripts/build_web.py        # builds web/ + the zipped package into build/web
 scripts/smoke_web.py        # runs the built page's examples the way the browser does
 configs/*.json              # example experiments: progressions, counting, play strategies
 scripts/rl_vs_basic.py      # train a tabular agent and compare it with basic strategy
 scripts/rl_betting.py       # learn bet sizing from the count and compare bet strategies
+scripts/derive_charts.py    # derives the game-mode and surrender charts from the rules
+scripts/compute_indices.py  # recompute the index plays
 scripts/benchmark.py        # rounds per second for a few typical setups
 .github/workflows/          # tests + ruff on PRs and main; Pages build and deploy
 tests/                      # engine, strategy, simulation, RL env and README-example tests
@@ -621,7 +798,22 @@ and strategies never touch files or the UI.
 - 6-deck S17 DAS 3:2 basic strategy comes out at a −0.42% ± 0.05% edge
   (published ≈ −0.40%).
 - H17 costs about 0.2%, late surrender saves about 0.08%, and 6:5 costs about 1.4%.
+- Early surrender is worth about 0.6% (6 decks, S17).
+- The game modes, 2 to 4 million rounds each with six decks (± is one standard error):
+
+  | Game | Simulated edge | Published |
+  |---|---|---|
+  | Free Bet, H17 | −1.02% ± 0.05% | −1.04% |
+  | Free Bet, S17, late surrender | −0.57% ± 0.05% | −0.52% |
+  | Spanish 21, H17 | −0.79% ± 0.07% | −0.78% |
+  | Spanish 21, S17 | −0.42% ± 0.06% | −0.37% |
+  | Blackjack Switch, H17 | −0.56% ± 0.06% | no source found with exactly these rules; a separate calculation gives −0.56% |
+
+- Exact side bet edges with six decks: 21+3 at 9:1 −3.24%, Perfect Pairs at 25-12-6 −6.11%.
 - Dealer bust rates match an exact infinite-deck calculation (`python -m blackjack_sim dealer`).
+- The calculator in `optimal.py` reproduces the 6-deck chart cell for cell and puts that
+  game at −0.41%. The engine's simulated results agree with its exact edges, no-hole-card
+  and Charlie games included.
 
 **Changes from the original prototype.** Fixed in the old `blackjack.py`:
 
@@ -771,8 +963,11 @@ python scripts/rl_betting.py --train 2000000 --sessions 2000
 simulation (rounds, sessions, bankroll, stop loss, win target), then hit **Run** to see
 your profit, your return per dollar bet, and how the bankroll moves over a session,
 next to basic strategy with a flat bet on the same cards. A verdict card charts your
-return per $1 with a 95% range against the baseline and says whether the difference is
-real or too close to call (and roughly how many sessions would settle it).
+return per $1 with a 95% range against the baseline, and the gap between the two. Its
+range comes from comparing the two session by session (§9), and it decides whether the
+difference is real or too close to call (and roughly how many sessions would settle it).
+**Seat the comparison player at your table** puts basic strategy in the next seat, and
+the hand log then shows its cards beside yours.
 
 Your work stays in your browser: **Save as…** keeps the code and settings under a name,
 **Copy share link** packs them into the URL (nothing is uploaded), **Download .py** /

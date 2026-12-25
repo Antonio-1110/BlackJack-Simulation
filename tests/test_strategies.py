@@ -114,7 +114,7 @@ TWO = Rules(num_decks=2)
         # Double deck
         ((6, 3), 2, TWO, D),
         ((5, 3), 6, TWO, H),
-        ((6, 5), A, TWO, H),
+        ((6, 5), A, TWO, D),
         ((6, 5), A, Rules(num_decks=2, dealer_hits_soft_17=True), D),
         ((7, 7), 8, TWO, P),
         ((6, 6), 7, TWO, P),

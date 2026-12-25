@@ -35,11 +35,10 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-from ..engine import Rules, SeatResult, Table, play_round
+from ..engine import Rules, SeatResult, Table, basic_strategy_key, play_round
 from ..engine.counting import get_system
 from ..engine.table import Policy
 from ..strategies import BetContext, create_play
-from ..strategies.play.basic import BasicStrategy
 from .env import TRUE_COUNT_LIMIT
 
 REWARDS = ("net", "log")
@@ -54,6 +53,7 @@ class BettingEnv(gym.Env):
     ----------
     rules:
         Table rules (a :class:`Rules` or a dict for :meth:`Rules.from_dict`).
+        Blackjack Switch, with its two hands per seat, is not supported.
     play:
         Who plays the hands: a play strategy spec as in a config (``"basic"``,
         ``{"type": "basic", "params": {"deviations": True}}``) or any callable
@@ -89,6 +89,8 @@ class BettingEnv(gym.Env):
         other_players: int = 0,
     ) -> None:
         self.rules = r = rules if isinstance(rules, Rules) else Rules.from_dict(rules)
+        if r.switch:
+            raise ValueError("BettingEnv has one hand per seat, so it can't play Blackjack Switch")
         self.bets = tuple(float(u) * r.table_min for u in bet_units)
         if not self.bets or list(self.bets) != sorted(set(self.bets)):
             raise ValueError("bet_units must be increasing, without duplicates")
@@ -154,7 +156,7 @@ class BettingEnv(gym.Env):
         self.table = table
         play = self._play
         policy = play if callable(play) else create_play(play, player_rng)
-        self._policies = [policy] + [BasicStrategy()] * self.other_players
+        self._policies = [policy] + [create_play(basic_strategy_key(self.rules))] * self.other_players
 
     def step(self, action: int) -> tuple[dict, float, bool, bool, dict]:
         if self._over:

@@ -43,6 +43,11 @@ def test_env_checker(kwargs):
     check_env(BettingEnv(**kwargs), skip_render_check=True)
 
 
+def test_switch_is_refused():
+    with pytest.raises(ValueError, match="Switch"):
+        BettingEnv({"game_mode": "switch"})
+
+
 def test_registered():
     env = gym.make(BETTING_ENV_ID, rules={"num_decks": 2})
     assert env.unwrapped.rules.num_decks == 2

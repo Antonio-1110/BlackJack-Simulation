@@ -1,4 +1,4 @@
-"""Basic strategy with optional Hi-Lo index plays.
+"""Basic strategy with optional card-counting index plays.
 
 There are three charts, picked from ``Rules.num_decks``: single deck, double
 deck, and the standard 4-8 deck chart (also used for 3 decks). Each adapts to
@@ -12,16 +12,21 @@ per exact cards). The 1- and 2-deck charts were derived from exact
 finite-deck expected values for two-card hands, the same method that
 reproduces the 4-8 deck chart below cell for cell. Exotic rules (no hole
 card, Charlie, odd payouts) still use these charts, so there they are close
-but not exactly optimal. The Hi-Lo index plays are the multi-deck numbers.
+but not exactly optimal; the ``optimal`` strategy (:mod:`.optimal`) works the
+play out from the rules instead. The index plays (:mod:`.indices`) are
+multi-deck numbers.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
-from ...engine import HI_LO, Action, Decision
+from ...engine import SYSTEMS, Action, Decision, get_system
 from ..base import Param, PlayStrategy
 from ..registry import register_play
+from .indices import INDICES, PLAYS
+from .surrender import rescue_doubled, surrender_early
 
 _COLUMNS = "2 3 4 5 6 7 8 9 T A"
 
@@ -98,7 +103,7 @@ HARD_2D = _parse(
      8: H  H  H  H  H  H  H  H  H  H
      9: D  D  D  D  D  H  H  H  H  H
     10: D  D  D  D  D  D  D  D  H  H
-    11: D  D  D  D  D  D  D  D  D  H
+    11: D  D  D  D  D  D  D  D  D  D
     12: H  H  S  S  S  H  H  H  H  H
     13: S  S  S  S  S  H  H  H  H  H
     14: S  S  S  S  S  H  H  H  H  H
@@ -137,7 +142,6 @@ PAIRS_2D = _parse(
 )
 
 H17_CHANGES_2D = {
-    ("hard", 11, 1): "D",
     ("hard", 15, 1): "Rh",
     ("hard", 17, 1): "Rs",
     ("soft", 14, 4): "D",
@@ -229,52 +233,38 @@ def chart_for(num_decks: int) -> Chart:
         return DOUBLE_DECK
     return MULTI_DECK
 
-# Illustrious 18 (Hi-Lo true count). (total, upcard) -> (index, at_or_above, below)
-INDEX_PLAYS = {
-    (16, 10): (0, "S", "H"),
-    (15, 10): (4, "S", "H"),
-    (10, 10): (4, "D", "H"),
-    (12, 3): (2, "S", "H"),
-    (12, 2): (3, "S", "H"),
-    (11, 1): (1, "D", "H"),
-    (9, 2): (1, "D", "H"),
-    (10, 1): (4, "D", "H"),
-    (9, 7): (3, "D", "H"),
-    (16, 9): (5, "S", "H"),
-    (13, 2): (-1, "S", "H"),
-    (12, 4): (0, "S", "H"),
-    (12, 5): (-2, "S", "H"),
-    (12, 6): (-1, "S", "H"),
-    (13, 3): (-2, "S", "H"),
-}
-PAIR_INDEX_PLAYS = {(10, 5): 5, (10, 6): 4}  # split tens at or above this TC
-INSURANCE_INDEX = 3
-
 
 @register_play
 class BasicStrategy(PlayStrategy):
     key = "basic"
+    ignores_bet = True
     label = "Basic strategy"
     description = (
         "Basic strategy for the table's deck count (single deck, double deck or 4-8 decks), "
         "adjusted for H17/S17, DAS and surrender. "
-        "Optionally adds the Hi-Lo 'Illustrious 18' index plays and insurance at TC >= +3."
+        "Optionally counts cards and adds the 'Illustrious 18' index plays (including insurance) "
+        "and the 'Fab 4' surrenders."
     )
     params = (
-        Param("deviations", bool, False, "Use Hi-Lo index plays (card counting)."),
+        Param("deviations", bool, False, "Use index plays (card counting)."),
+        Param("system", str, "hi_lo", "Counting system for the index plays.", choices=tuple(SYSTEMS)),
     )
+
+    def validate(self) -> None:
+        self._count = get_system(self.system).balanced_true_count
 
     def play(self, d: Decision) -> Action:
         hand, up, legal, rules = d.hand, d.dealer_value, d.legal, d.rules
         chart = chart_for(rules.num_decks)
         h17, das = rules.dealer_hits_soft_17, rules.double_after_split
-        tc = HI_LO.true_count(d.shoe) if self.deviations else 0.0
+        indices = INDICES[self.system, h17] if self.deviations else None
+        tc = self._count(d.shoe) if indices else 0.0
 
         if hand.is_pair:
             pv = hand.pair_value
             code = chart.code("pair", pv, up, h17, das)
             if Action.SPLIT in legal:
-                if self.deviations and (pv, up) in PAIR_INDEX_PLAYS and tc >= PAIR_INDEX_PLAYS[(pv, up)]:
+                if indices and tc >= indices.pairs.get((pv, up), math.inf):
                     code = "P"
                 if code == "P" or (code == "Ph" and das):
                     return Action.SPLIT
@@ -288,20 +278,32 @@ class BasicStrategy(PlayStrategy):
             code = "S" if total >= 20 else chart.code("soft", total, up, h17, das)
         elif total >= 18:
             code = "S"
+        elif total < 8:
+            code = "H"
         else:
-            code = chart.code("hard", max(total, 8), up, h17, das)
-            surrendering = code in ("Rh", "Rs") and Action.SURRENDER in legal
-            if self.deviations and not surrendering:
-                play = INDEX_PLAYS.get((total, up))
-                if play and not (h17 and total == 11 and up == 1):
-                    index, above, below = play
-                    if (total, up) == (10, 1) and h17:
-                        index = 3
-                    code = above if tc >= index else below
+            code = chart.code("hard", total, up, h17, das)
+            if indices:
+                cell = (total, up)
+                can_surrender = Action.SURRENDER in legal
+                if can_surrender and cell in indices.surrenders:
+                    if tc >= indices.surrenders[cell]:
+                        return Action.SURRENDER
+                    code = "S" if code == "Rs" else "H"
+                    can_surrender = False
+                if cell in indices.plays and not (can_surrender and code in ("Rh", "Rs")):
+                    code = PLAYS[cell][tc < indices.plays[cell]]
         return _resolve(code, legal)
 
     def take_insurance(self, d: Decision) -> bool:
-        return self.deviations and HI_LO.true_count(d.shoe) >= INSURANCE_INDEX
+        if not self.deviations:
+            return False
+        return self._count(d.shoe) >= INDICES[self.system, d.rules.dealer_hits_soft_17].insurance
+
+    def take_early_surrender(self, d: Decision) -> bool:
+        return surrender_early(d.hand, d.dealer_value, d.rules.num_decks, d.rules.dealer_hits_soft_17)
+
+    def rescue_double(self, d: Decision) -> bool:
+        return rescue_doubled(d.hand.total, d.dealer_value, d.rules.dealer_hits_soft_17)
 
 
 def _resolve(code: str, legal: tuple[Action, ...]) -> Action:
