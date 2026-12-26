@@ -969,7 +969,10 @@ your profit, your return per dollar bet, and how the bankroll moves over a sessi
 next to basic strategy with a flat bet on the same cards. A verdict card charts your
 return per $1 with a 95% range against the baseline, and the gap between the two. Its
 range comes from comparing the two session by session (§9), and it decides whether the
-difference is real or too close to call (and roughly how many sessions would settle it).
+difference is real or too close to call (and then how many sessions would measure it well).
+Every run deals new cards and shows the seed it used. Tick **Repeat the same cards every
+run** to keep that seed, for example to compare two versions of your code; typing a seed
+ticks it too, and a shared link always repeats the sender's cards.
 **Seat the comparison player at your table** puts basic strategy in the next seat, and
 the hand log then shows its cards beside yours.
 

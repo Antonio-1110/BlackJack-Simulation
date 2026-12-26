@@ -227,8 +227,9 @@
     }
     const name = typeof shared.name === "string" ? shared.name : "Shared strategy";
     loadCode(shared.code, name, "");
-    if (shared.settings) applySettings(shared.settings);
-    toast(`Opened "${name}" from a shared link.` + (backup ? " Your own code is under Saved in this browser." : ""));
+    // Keep the sender's seed, so Run gives the numbers they saw.
+    if (shared.settings) applySettings({ ...shared.settings, lock_seed: true });
+    toast(`Opened "${name}" from a shared link. Run repeats the sender's cards.` + (backup ? " Your own code is under Saved in this browser." : ""));
   }
 
   // ---------------------------------------------------------- settings
@@ -334,6 +335,7 @@
         shared_table: sharedTable(),
       },
       compare: checked("compare"),
+      lock_seed: checked("lock_seed"),
     };
   }
 
@@ -371,6 +373,7 @@
     const session = s.session || {};
     SESSION_FIELDS.forEach((k) => setField(k, session[k]));
     if (typeof s.compare === "boolean") $("compare").checked = s.compare;
+    $("lock_seed").checked = s.lock_seed === true;
     $("shared_table").checked = session.shared_table === true; // absent in setups saved before it existed
     if (Number.isFinite(session.other_players)) setField("players", session.other_players + (sharedTable() ? 2 : 1));
     refreshOutputs();
@@ -381,6 +384,8 @@
   const DEFAULT_SETTINGS = readSettings();
   const saveSettings = () => store.set(SETTINGS_KEY, JSON.stringify(readSettings()));
   applySettings(readJSON(SETTINGS_KEY, null));
+  // Typing a seed means you want that one, so keep it.
+  $("seed").addEventListener("input", () => { $("lock_seed").checked = true; });
   $("settings").addEventListener("input", saveSettings);
   $("settings").addEventListener("change", saveSettings);
   $("settings").addEventListener("input", () => refreshStale());
@@ -447,6 +452,11 @@
     $("progress-text").textContent = "Starting…";
     runStarted = performance.now();
     clearErrorLine();
+    if (!checked("lock_seed")) {
+      // New cards. The seed goes in the form, so this run can still be repeated or shared.
+      $("seed").value = 1 + Math.floor(Math.random() * 999_999);
+      saveSettings();
+    }
     lastRun = { code: editor.getValue(), settings: readSettings() };
     worker.postMessage(lastRun);
   }
@@ -479,9 +489,11 @@
   let errorLine = null;
 
   // Says so when the results on screen no longer match the editor or the form.
+  // Keeping the seed or not only matters for the next run.
+  const runKey = (settings) => JSON.stringify({ ...settings, lock_seed: undefined });
   function refreshStale() {
     const stale = lastResult && lastRun && !running
-      && (lastRun.code !== editor.getValue() || JSON.stringify(lastRun.settings) !== JSON.stringify(readSettings()));
+      && (lastRun.code !== editor.getValue() || runKey(lastRun.settings) !== runKey(readSettings()));
     $("stale").hidden = !stale || $("result-body").hidden;
   }
 
@@ -536,7 +548,10 @@
     const game = lastRun && games[lastRun.settings.rules.game_mode];
     const where = game && game !== games.standard ? ` of ${game.label}` : "";
     $("used").textContent = `Ran ${yours.summary.sessions} sessions${where} with ${used.join(" and ")}.`
-      + (sharedRun() ? " Basic strategy with a flat bet sat at the same table." : "");
+      + (sharedRun() ? " Basic strategy with a flat bet sat at the same table." : "")
+      + (lastRun.settings.lock_seed
+        ? ` Cards from seed ${lastRun.settings.session.seed}, which is kept, so running again repeats them.`
+        : ` New cards, from seed ${lastRun.settings.session.seed}.`);
 
     renderTiles(yours.summary, base && base.summary);
     renderEdge(yours.summary, base && base.summary, result.comparison);
@@ -552,10 +567,16 @@
   }
 
   function renderTiles(s, b) {
+    // Color the profit only when its 95% range stays on one side of zero.
+    const [low, high] = [s.mean_net_ci_low, s.mean_net_ci_high];
+    const clear = low != null && (low > 0 || high < 0);
+    const profitNote = low == null ? "One session is mostly luck"
+      : `95% range ${money(low, true)} to ${money(high, true)}`
+        + (clear || low === high ? "" : s.mean_net > 0 ? ", so this could be luck" : ", so not clearly a loss yet");
     const ci = s.edge_se_pct == null ? "" : ` ± ${(1.96 * s.edge_se_pct).toFixed(2)}%`;
     const tiles = [
       { label: "Average profit per session", value: money(s.mean_net, true), base: b && money(b.mean_net, true),
-        tone: s.mean_net > 0 ? "pos" : s.mean_net < 0 ? "neg" : "" },
+        note: profitNote, tone: !clear ? "" : low > 0 ? "pos" : "neg" },
       { label: "Return per $1 bet", value: signedPct(s.edge_pct), note: ci ? `95% range${ci}` : "", base: b && signedPct(b.edge_pct) },
       { label: "Sessions that ended ahead", value: pct(s.prob_profit, 0), base: b && pct(b.prob_profit, 0) },
       { label: "Sessions that went broke", value: pct(s.prob_ruin, 0), base: b && pct(b.prob_ruin, 0) },
@@ -584,6 +605,23 @@
       }
       $("tiles").appendChild(el);
     }
+  }
+
+  // How many sessions would narrow the gap's range (now ± half) to something
+  // useful. Based on the noise only: the gap itself is what the run couldn't
+  // measure, and a lucky one would make a handful of sessions look like enough.
+  function sessionsAdvice(sessions, half) {
+    const max = Number($("sessions").max);
+    // 0.5% is about the house edge, the size of most real differences.
+    const target = half > 0.5 ? 0.5 : half / 2;
+    const need = sessions * (half / target) ** 2;
+    if (need <= max) {
+      const digits = 10 ** Math.max(1, Math.floor(Math.log10(need)) - 1); // two figures are plenty
+      const about = Math.min(max, Math.ceil(need / digits) * digits);
+      return ` Real gaps are often under 1%. To measure this one to within about ±${target.toFixed(2)}%, try ${about.toLocaleString()} sessions.`;
+    }
+    if (sessions >= max) return " That's as many sessions as one run can play, so any real gap is small or hidden by big swings.";
+    return ` Even ${max.toLocaleString()} sessions, the most one run can play, would only measure it to within about ±${(half * Math.sqrt(sessions / max)).toFixed(2)}%.`;
   }
 
   // ------------------------------------------------- edge vs baseline
@@ -620,11 +658,7 @@
       verdict.append(strong, " That gap is bigger than the run's noise, so it's very likely real for these rules.");
     } else {
       strong.textContent = "Too close to call.";
-      const need = s.sessions * (half / Math.max(Math.abs(diff), 1e-9)) ** 2;
-      const more = need > 10000
-        ? " The gap is so small it would take more than 10,000 sessions to measure, so the two are about the same."
-        : ` To tell a ${amount} gap from luck, try about ${(Math.ceil(need / 10) * 10).toLocaleString()} sessions.`;
-      verdict.append(strong, ` Your strategy's return differs from basic strategy by ${amount} per $1 bet, which is within the run's noise.${more}`);
+      verdict.append(strong, ` Your strategy's return differs from basic strategy by ${amount} per $1 bet, which is within the run's noise.${sessionsAdvice(s.sessions, half)}`);
     }
 
     let lo = Math.min(0, ...rows.map((r) => r.edge - r.half));
