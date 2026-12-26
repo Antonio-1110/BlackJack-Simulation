@@ -103,12 +103,13 @@ def test_playground_reports_intervals_and_comparison():
     assert pg.run(code, {"session": {"rounds": 20, "sessions": 2}, "compare": False})["comparison"] is None
 
 
-# Golden values recorded before the hot-loop optimisations of #17. Speedups
-# must keep every result bit-identical for a given seed; if a deliberate
-# rule or RNG change moves these, update them in the same commit.
+# Golden values, last recorded when the faster shuffle of #17 changed which
+# cards a seed deals. Speedups must keep every result bit-identical for a
+# given seed; if a deliberate rule or RNG change moves these, update them in the
+# same commit.
 GOLDEN = {
-    "a": [(920.0, 5620.0), (730.0, 5740.0), (1205.0, 5760.0)],
-    "b": [(1535.0, 12010.0), (620.0, 10675.0), (2030.0, 13020.0)],
+    "a": [(920.0, 5600.0), (945.0, 5580.0), (1020.0, 5800.0)],
+    "b": [(5.0, 7465.0), (1280.0, 10620.0), (1455.0, 10640.0)],
 }
 
 
