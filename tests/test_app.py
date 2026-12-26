@@ -69,6 +69,45 @@ def test_a_lone_label_sits_right_beside_its_point():
     assert (spot.side, spot.offset) == ("right", 0.0)
 
 
+def button(app, text):
+    return next(b for b in app.button if text in b.label)
+
+
+def test_loading_a_game_and_placing_a_side_bet():
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=60).run()
+    app.session_state["config"]["session"].update(sessions=4, rounds=40)
+    before = app.session_state["config"]
+    app.selectbox(key="game_choice").select("spanish_21").run()
+    button(app, "Load this game").click().run()
+    assert not app.exception
+    config = app.session_state["config"]
+    assert config["rules"]["spanish_deck"] and config["rules"]["surrender"] == "late"
+    assert config["rules"]["num_decks"] == before["rules"]["num_decks"]
+    assert {c["play"]["type"] for c in config["candidates"]} == {"spanish_21_basic"}
+
+    next(n for n in app.number_input if n.label == "21+3").set_value(5.0).run()
+    next(n for n in app.number_input if n.label == "Sessions").set_value(4).run()
+    button(app, "Run simulation").click().run()
+    assert not app.exception
+    first, *others = app.session_state["result"].candidates
+    assert first.candidate.side_bets == {"21+3": 5.0} and "side_edge_pct" in first.summary
+    assert not any(c.candidate.side_bets for c in others)
+
+    # A strategy that can't play this game gives a message, not a traceback.
+    next(s for s in app.selectbox if s.label == "Play strategy").select("optimal").run()
+    button(app, "Run simulation").click().run()
+    assert not app.exception
+    assert any("can't be simulated" in e.value for e in app.error)
+
+    # Back to blackjack: nothing of the other game is left.
+    app.selectbox(key="game_choice").select("standard").run()
+    button(app, "Load this game").click().run()
+    assert app.session_state["config"]["rules"] == before["rules"]
+
+
 @pytest.mark.parametrize("shared", [False, True])
 def test_every_view_renders(shared):
     pytest.importorskip("streamlit")
@@ -83,7 +122,7 @@ def test_every_view_renders(shared):
     app.session_state["next_uid"] = len(config["candidates"])
     app.run()
     assert not app.exception
-    next(b for b in app.button if "Run simulation" in b.label).click().run()
+    button(app, "Run simulation").click().run()
     assert not app.exception
     assert app.session_state["result"].config.session.shared_table is shared
     for view in ("Bankroll over time", "Profit distribution", "Edge", "Risk vs return", "Hand log", "Export"):

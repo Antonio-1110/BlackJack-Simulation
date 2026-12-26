@@ -22,7 +22,7 @@ for folder in (ROOT, ROOT / "app"):
 
 from label_layout import LEADER_FROM, place_labels  # noqa: E402
 
-from blackjack_sim.engine import Rules  # noqa: E402
+from blackjack_sim.engine import GAME_MODES, PAYTABLES, Rules  # noqa: E402
 from blackjack_sim.engine.rules import DOUBLE_OPTIONS, SURRENDER_OPTIONS  # noqa: E402
 from blackjack_sim.simulation import (  # noqa: E402
     SUMMARY_COLUMNS,
@@ -122,6 +122,30 @@ def strategy_picker(title: str, registry: dict, spec: dict, key: str) -> dict:
     return {"type": choice, "params": params}
 
 
+def switch_game(rules: dict, cands: list[dict], mode: str) -> dict:
+    """Config parts for ``mode``: its rules (keeping the settings no game
+    changes, such as decks and limits), and its own basic strategy for every
+    profile that was playing another game's, or the optimal one, which is only
+    worked out for standard blackjack."""
+    standard = Rules().to_dict()
+    changed = {k for m in GAME_MODES.values() for k in m.rules}
+    target = {**standard, **GAME_MODES[mode].rules}
+    charts = {m.strategy for m in GAME_MODES.values()}
+    if mode != "standard":
+        charts.add("optimal")
+    chart = {"type": GAME_MODES[mode].strategy, "params": {}}
+    return {
+        "rules": {**standard, **rules, **{k: target[k] for k in changed}},
+        "candidates": [
+            {**c, "play": chart if c["play"]["type"] in charts - {chart["type"]} else c["play"]} for c in cands
+        ],
+    }
+
+
+def side_bet_label(name: str) -> str:
+    return name.replace("_", " ").capitalize()
+
+
 def rules_sidebar(data: dict) -> dict:
     r = {**Rules().to_dict(), **data}
     st.subheader("Shoe")
@@ -129,6 +153,7 @@ def rules_sidebar(data: dict) -> dict:
     r["penetration"] = st.slider("Penetration (cut card)", 0.3, 0.95, float(r["penetration"]), 0.05,
                                  key=_key("pen"), help="Fraction of the shoe dealt before reshuffling.")
     r["continuous_shuffle"] = st.checkbox("Continuous shuffler", bool(r["continuous_shuffle"]), key=_key("csm"))
+    r["spanish_deck"] = st.checkbox("Spanish decks (no tens)", bool(r["spanish_deck"]), key=_key("spanish"))
     st.subheader("Dealer & payouts")
     r["dealer_hits_soft_17"] = st.checkbox("Dealer hits soft 17 (H17)", bool(r["dealer_hits_soft_17"]),
                                            key=_key("h17"))
@@ -142,9 +167,21 @@ def rules_sidebar(data: dict) -> dict:
     r["blackjack_payout"] = payouts[st.selectbox("Blackjack pays", list(payouts),
                                                  index=list(payouts).index(current), key=_key("bj"))]
     r["insurance"] = st.checkbox("Insurance offered", bool(r["insurance"]), key=_key("ins"))
+    r["dealer_22_pushes"] = st.checkbox("Dealer 22 pushes", bool(r["dealer_22_pushes"]), key=_key("d22"))
+    r["player_21_wins"] = st.checkbox("Player 21 always wins", bool(r["player_21_wins"]), key=_key("p21"))
+    r["bonus_21"] = st.checkbox("Spanish 21 bonuses", bool(r["bonus_21"]), key=_key("b21"),
+                                help="Extra pay for a 21 with five or more cards, 6-7-8 or 7-7-7.")
     st.subheader("Player options")
+    r["switch"] = st.checkbox("Two hands, may switch second cards", bool(r["switch"]), key=_key("switch"),
+                              help="Blackjack Switch. The bet is placed on both hands.")
     r["double_on"] = st.selectbox("Double on", DOUBLE_OPTIONS, index=DOUBLE_OPTIONS.index(r["double_on"]),
                                   key=_key("dbl"))
+    r["double_any_cards"] = st.checkbox("Double on any number of cards", bool(r["double_any_cards"]),
+                                        key=_key("dany"))
+    r["double_rescue"] = st.checkbox("Surrender after doubling (rescue)", bool(r["double_rescue"]),
+                                     key=_key("rescue"))
+    r["free_doubles"] = st.checkbox("Free doubles on hard 9-11", bool(r["free_doubles"]), key=_key("fdbl"))
+    r["free_splits"] = st.checkbox("Free splits, except tens", bool(r["free_splits"]), key=_key("fspl"))
     r["double_after_split"] = st.checkbox("Double after split", bool(r["double_after_split"]), key=_key("das"))
     r["max_split_hands"] = int(st.number_input("Max hands after splitting", 1, 8, int(r["max_split_hands"]),
                                                key=_key("split")))
@@ -154,6 +191,20 @@ def rules_sidebar(data: dict) -> dict:
                                   index=SURRENDER_OPTIONS.index(r["surrender"]), key=_key("sur"))
     r["charlie_cards"] = int(st.number_input("Charlie (auto-win at N cards, 0 = off)", 0, 10,
                                              int(r["charlie_cards"]), key=_key("charlie")))
+    st.subheader("Side bet paytables")
+    chosen = dict(r["side_bet_paytables"])
+    for name, tables in PAYTABLES.items():
+        default = next(iter(tables))
+        options = list(tables)
+        current = chosen.get(name, default)
+        if current not in options:  # a custom table from a JSON config: keep it
+            options.append(current)
+        pick = st.selectbox(side_bet_label(name), options, index=options.index(current), key=_key("pays", name),
+                            format_func=lambda t: t if isinstance(t, str) else "Custom (from the config)")
+        chosen.pop(name, None)
+        if pick != default:
+            chosen[name] = pick
+    r["side_bet_paytables"] = chosen
     st.subheader("Table limits")
     c1, c2 = st.columns(2)
     r["table_min"] = c1.number_input("Min bet", 1.0, value=float(r["table_min"]), key=_key("tmin"))
@@ -367,6 +418,15 @@ def main() -> None:
                     st.rerun()
                 except (ValueError, KeyError, json.JSONDecodeError) as e:
                     st.error(f"Invalid config: {e}")
+        with st.expander("Game", expanded=False):
+            mode = st.selectbox("Game", list(GAME_MODES), format_func=lambda k: GAME_MODES[k].label, key="game_choice",
+                                label_visibility="collapsed")
+            st.caption(GAME_MODES[mode].description)
+            if st.button("Load this game", help="Sets its table rules, and moves profiles on basic strategy to the "
+                                                "chart made for the game. Fine-tune under Table rules."):
+                _set_config({**cfg, **switch_game(cfg["rules"], cfg["candidates"], mode)})
+                st.session_state["result"] = None
+                st.rerun()
         with st.expander("Table rules", expanded=False):
             rules = rules_sidebar(cfg["rules"])
         with st.expander("Sessions", expanded=True):
@@ -396,7 +456,16 @@ def main() -> None:
                 remove = c["uid"]
             play = strategy_picker("Play strategy", PLAY_STRATEGIES, c["play"], f"{c['uid']}_play")
             bet = strategy_picker("Bet strategy", BET_STRATEGIES, c["bet"], f"{c['uid']}_bet")
-            new_cands.append({"uid": c["uid"], "name": name, "play": play, "bet": bet})
+            st.markdown("Side bets, every round played (0 = none)")
+            side_cols = st.columns(len(PAYTABLES))
+            placed = c.get("side_bets") or {}
+            side_bets = {
+                side: side_cols[k].number_input(side_bet_label(side), 0.0, value=float(placed.get(side, 0)), step=5.0,
+                                                key=_key(c["uid"], "side", side))
+                for k, side in enumerate(PAYTABLES)
+            }
+            new_cands.append({"uid": c["uid"], "name": name, "play": play, "bet": bet,
+                              "side_bets": {k: v for k, v in side_bets.items() if v}})
 
     if remove is not None:
         st.session_state["cands"] = [c for c in new_cands if c["uid"] != remove]
@@ -418,14 +487,14 @@ def main() -> None:
         st.session_state["open_uid"] = uid
         st.session_state["cands"].append({
             "uid": uid, "name": f"Profile {len(cands) + 1}",
-            "play": {"type": "basic", "params": {}}, "bet": {"type": "flat", "params": {}},
+            "play": {"type": "basic", "params": {}}, "bet": {"type": "flat", "params": {}}, "side_bets": {},
         })
         st.rerun()
 
     config_dict = {
         "rules": rules,
         "session": session,
-        "candidates": [{k: c[k] for k in ("name", "play", "bet")} for c in st.session_state["cands"]],
+        "candidates": [{k: c[k] for k in ("name", "play", "bet", "side_bets")} for c in st.session_state["cands"]],
     }
     st.session_state["config"] = config_dict
     try:
@@ -447,9 +516,14 @@ def main() -> None:
             bar.progress(done / total, text=f"Simulating… {done:,}/{total:,} sessions")
 
         try:
-            result = run_experiment(experiment, workers=int(workers), progress=progress)
-        except (BrokenProcessPool, OSError, RuntimeError):
-            result = run_experiment(experiment, workers=1, progress=progress)
+            try:
+                result = run_experiment(experiment, workers=int(workers), progress=progress)
+            except (BrokenProcessPool, OSError, RuntimeError):
+                result = run_experiment(experiment, workers=1, progress=progress)
+        except ValueError as e:  # e.g. the optimal strategy under rules it doesn't model
+            bar.empty()
+            st.error(f"These settings can't be simulated: {e}")
+            return
         bar.empty()
         st.session_state["result"] = result
 
@@ -490,6 +564,11 @@ def show_results(result) -> None:
     if view == "Summary":
         table = summary.rename(columns=SUMMARY_COLUMNS).T
         st.dataframe(table.style.format("{:,.3f}"), width="stretch", height=680)
+        side_rows = result.side_bet_rows()
+        if side_rows:
+            st.markdown("**Side bets.** The simulated return next to the exact one, in % of the money bet on them. "
+                        "They count in the profit figures but not in the edge.")
+            st.dataframe(pd.DataFrame(side_rows), width="stretch", hide_index=True)
         st.markdown(
             "**How to read this.** Without card counting, rounds are essentially independent, so any "
             "bet-sizing scheme leaves the *edge* (return per unit bet) unchanged. It only reshapes how "
