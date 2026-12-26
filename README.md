@@ -741,6 +741,7 @@ blackjack_sim/
 │   ├── side_bets.py        # 21+3 and Perfect Pairs with their paytables
 │   ├── hand.py             # Hand, Action, Outcome
 │   ├── table.py            # the round engine (a generator that yields Decisions)
+│   ├── views.py            # read-only views: what a strategy may see of the shoe and hands
 │   └── counting.py         # Hi-Lo, KO, Omega II, Zen, Wong Halves...
 ├── strategies/
 │   ├── base.py             # PlayStrategy / BetStrategy interfaces + Param schema

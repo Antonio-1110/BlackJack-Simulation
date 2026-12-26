@@ -41,6 +41,21 @@ def format_cards(cards: Iterable[int], suits: Iterable[int] | None = None) -> st
     return " ".join(card_name(c) for c in cards)
 
 
+def shuffle_cards(cards: list[int], rng: random.Random) -> None:
+    """Shuffle ``cards`` in place: a Fisher-Yates shuffle, every order equally
+    likely.
+
+    Same algorithm as ``rng.shuffle`` but about twice as fast, because it picks
+    each index with one ``rng.random()`` call instead of ``randbelow``. The
+    rounding bias of that is under 1 in 10**13 for any real shoe. It is plain
+    Python so the browser Strategy Lab (no numpy) deals the same cards for a seed.
+    """
+    rand = rng.random
+    for i in range(len(cards) - 1, 0, -1):
+        j = int(rand() * (i + 1))
+        cards[i], cards[j] = cards[j], cards[i]
+
+
 class Shoe:
     """A shuffled multi-deck shoe with a cut card.
 
@@ -106,7 +121,7 @@ class Shoe:
 
     def _set_stack(self, cards: list[int]) -> None:
         """Shuffle ``cards`` (from :meth:`_full_shoe`) and deal from them."""
-        self.rng.shuffle(cards)
+        shuffle_cards(cards, self.rng)
         if self.suited:
             self._suits = [c >> 4 for c in cards]
             cards = [c & 15 for c in cards]

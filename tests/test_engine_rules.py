@@ -7,11 +7,13 @@ bookkeeping invariants across many rule sets.
 """
 
 import collections
+import itertools
 import random
 
 import pytest
 
 from blackjack_sim.engine import Action, Outcome, Rules, Table, play_round
+from blackjack_sim.engine.cards import shuffle_cards
 from blackjack_sim.strategies.play.basic import BasicStrategy
 
 from test_engine import deal
@@ -312,3 +314,28 @@ def test_basic_strategy_house_edge_is_in_the_textbook_range():
     net = sum(play_round(table, [1], [policy]).seats[0].net for _ in range(rounds))
     edge = net / rounds
     assert -0.017 < edge < 0.008
+
+
+# --------------------------------------------------------------- shuffle
+def test_shuffle_makes_every_order_equally_likely():
+    rng, n = random.Random(5), 48_000
+    counts = collections.Counter()
+    for _ in range(n):
+        cards = [1, 2, 3, 4]
+        shuffle_cards(cards, rng)
+        counts[tuple(cards)] += 1
+    assert set(counts) == set(itertools.permutations([1, 2, 3, 4]))
+    chi2 = sum((c - n / 24) ** 2 for c in counts.values()) / (n / 24)
+    assert chi2 < 49.7  # 23 degrees of freedom, p = 0.001
+
+
+def test_shuffle_puts_every_card_everywhere_in_a_full_deck():
+    rng, n = random.Random(6), 10_000
+    counts = [[0] * 52 for _ in range(52)]
+    for _ in range(n):
+        cards = list(range(52))
+        shuffle_cards(cards, rng)
+        for place, card in enumerate(cards):
+            counts[place][card] += 1
+    chi2 = sum((c - n / 52) ** 2 for row in counts for c in row) / (n / 52)
+    assert 2380 < chi2 < 2830  # 51 * 51 = 2601 degrees of freedom, about +-3 sigma
