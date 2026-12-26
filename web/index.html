@@ -139,6 +139,10 @@
             <div class="field"><label for="win_target">Stop after winning</label><input type="number" id="win_target" min="0" value="0" placeholder="0 = off"></div>
           </div>
           <small class="group-note">Each session is one sitting with a fresh bankroll. More sessions give steadier averages.</small>
+          <div class="field check">
+            <label><input type="checkbox" id="lock_seed" aria-describedby="lock-hint"> Repeat the same cards every run</label>
+            <small id="lock-hint">Keeps the random seed, so the same code gives the same numbers. Off, every run deals new cards.</small>
+          </div>
           <div class="field check"><label><input type="checkbox" id="compare" checked> Compare with basic strategy and a flat bet</label></div>
         </fieldset>
 
